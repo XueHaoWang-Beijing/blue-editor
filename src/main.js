@@ -201,6 +201,7 @@ function buildMenu() {
         { type: 'separator' },
         { role: 'cut', label: '剪切' },
         { role: 'copy', label: '复制' },
+        { label: '复制为 Markdown', accelerator: 'CmdOrCtrl+Alt+C', click: () => send('edit:copyMd') },
         { role: 'paste', label: '粘贴' },
         { type: 'separator' },
         { label: '查找 / 替换…', accelerator: 'CmdOrCtrl+F', click: () => send('edit:find') },

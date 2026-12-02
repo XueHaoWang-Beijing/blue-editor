@@ -795,6 +795,341 @@ let editorReady = Promise.resolve();
 let bootResolve;
 const bootReady = new Promise((r) => { bootResolve = r; });
 
+const editorHost = document.getElementById('vditor');
+const copyButtonSelector = '.vditor-copy > span';
+const codeBlockSelector = '[data-type="code-block"]';
+const specialCodeLangs = new Set([
+  'abc', 'mermaid', 'smiles', 'markmap', 'flowchart',
+  'echarts', 'mindmap', 'plantuml', 'graphviz', 'wavedrom', 'math'
+]);
+const cleanClipboardText = (text) => text.replace(/\u200B/g, '');
+const nodeElement = (node) => !node ? null : (node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement);
+
+function cleanCopyButton(button) {
+  if (!button) return;
+  button.removeAttribute('onclick');
+  button.removeAttribute('onmouseover');
+}
+
+function stopClipboardEvent(event) {
+  event.preventDefault();
+  event.stopPropagation();
+  event.stopImmediatePropagation();
+}
+
+async function writeClipboardText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch (e) {
+    // 临时输入框必须在编辑器外，避免 copy 重新进入 Vditor。
+    const selection = getSelection();
+    const range = selection.rangeCount ? selection.getRangeAt(0).cloneRange() : null;
+    const active = document.activeElement;
+    const field = Object.assign(document.createElement('textarea'), { value: text, readOnly: true });
+    field.style.cssText = 'position:fixed;top:0;opacity:0';
+    document.body.append(field);
+    try {
+      field.select();
+      return document.execCommand('copy');
+    } finally {
+      field.remove();
+      active?.focus({ preventScroll: true });
+      selection.removeAllRanges();
+      if (range) selection.addRange(range);
+    }
+  }
+}
+
+editorHost.addEventListener('mousedown', (event) => {
+  if (nodeElement(event.target)?.closest(copyButtonSelector)) event.preventDefault();
+}, true);
+editorHost.addEventListener('mouseover', (event) => {
+  const button = nodeElement(event.target)?.closest(copyButtonSelector);
+  if (button) {
+    cleanCopyButton(button);
+    button.setAttribute('aria-label', window.VditorI18n?.copy || '复制');
+  }
+}, true);
+editorHost.addEventListener('click', async (event) => {
+  const button = nodeElement(event.target)?.closest(copyButtonSelector);
+  if (!button) return;
+  stopClipboardEvent(event);
+  const menu = button.parentElement;
+  const text = menu.querySelector('textarea')?.value ?? menu.nextElementSibling?.textContent ?? '';
+  if (await writeClipboardText(cleanClipboardText(text))) {
+    button.setAttribute('aria-label', window.VditorI18n?.copied || '已复制');
+  } else {
+    button.setAttribute('aria-label', '复制失败');
+  }
+}, true);
+
+function editorSelection() {
+  const inner = vditor?.vditor;
+  const selection = getSelection();
+  if (!inner?.lute || !selection.rangeCount) return null;
+  const range = selection.getRangeAt(0);
+  const root = [inner[inner.currentMode]?.element, inner.preview?.previewElement].find(
+    (el) => el?.contains(range.startContainer) && el.contains(range.endContainer)
+  );
+  return root && !range.collapsed ? { inner, root, range } : null;
+}
+
+function selectedCodeBlock(range) {
+  const start = nodeElement(range.startContainer);
+  const end = nodeElement(range.endContainer);
+  // selectNode() 的两个端点在块的父节点上。
+  const wholeNode = range.startContainer === range.endContainer && range.endOffset === range.startOffset + 1
+    ? range.startContainer.childNodes[range.startOffset] : null;
+  const block = wholeNode?.matches?.(codeBlockSelector) ? wholeNode : start?.closest(codeBlockSelector);
+  if (!block || (block !== wholeNode && !block.contains(end))) return null;
+  const source = block.querySelector(':scope > pre > code');
+  // 同一块的两份 DOM 只取一份。选区从某份代码内部开始时优先保留其起点。
+  const code = start?.closest('pre')?.querySelector(':scope > code') ||
+    end?.closest('pre')?.querySelector(':scope > code') || source;
+  if (!code || !range.intersectsNode(code)) return null;
+  const clipped = document.createRange();
+  clipped.selectNodeContents(code);
+  for (const edge of ['start', 'end']) {
+    if (clipped.isPointInRange(range[edge + 'Container'], range[edge + 'Offset'])) {
+      if (edge === 'start') clipped.setStart(range.startContainer, range.startOffset);
+      else clipped.setEnd(range.endContainer, range.endOffset);
+    }
+  }
+  const before = clipped.cloneRange();
+  before.setStart(code, 0);
+  before.setEnd(clipped.startContainer, clipped.startOffset);
+  const openMarker = block.querySelector(':scope > [data-type="code-block-open-marker"]');
+  const closeMarker = block.querySelector(':scope > [data-type="code-block-close-marker"]');
+  const hasFence = block === wholeNode ||
+    Boolean(openMarker && range.intersectsNode(openMarker)) ||
+    Boolean(closeMarker && range.intersectsNode(closeMarker));
+  return { block, source, code, clipped, offset: before.toString().length, hasFence,
+    text: cleanClipboardText(clipped.toString()) };
+}
+
+function inlineCodeAt(node) {
+  const code = nodeElement(node)?.closest('code:not([data-type])');
+  return code && code.parentElement?.tagName !== 'PRE' ? code : null;
+}
+
+function backtickFence(text, minLength) {
+  let ticks = 0;
+  for (const [run] of text.matchAll(/`+/g)) ticks = Math.max(ticks, run.length);
+  return '`'.repeat(Math.max(minLength, ticks + 1));
+}
+
+function codeMarkdown(text, code, block) {
+  const fence = backtickFence(text, block ? 3 : 1);
+  if (block) {
+    const language = [...code.classList].find((name) => name.startsWith('language-'))?.slice(9) || '';
+    return fence + language + '\n' + text + (text.endsWith('\n') ? '' : '\n') + fence;
+  }
+  const padding = /^`|`$|^ .* $/.test(text) && /\S/.test(text) ? ' ' : '';
+  return fence + padding + text + padding + fence;
+}
+
+function selectionMarkdown(inner, root, range, block, inline) {
+  const lute = inner.lute;
+  if (block) return codeMarkdown(block.text, block.source, true);
+  if (inline) return codeMarkdown(cleanClipboardText(range.toString()), inline, false);
+
+  // cloneContents 丢掉公共祖先，补回它才能保留局部选区的链接、强调、表格结构等。
+  const fragment = document.createElement('div');
+  fragment.append(range.cloneContents());
+  for (let el = nodeElement(range.commonAncestorContainer); el !== root; el = el.parentElement) {
+    const wrapper = el.cloneNode(false);
+    wrapper.append(...fragment.childNodes);
+    fragment.append(wrapper);
+  }
+  fragment.querySelectorAll('.vditor-copy, wbr').forEach((el) => el.remove());
+  if (root === inner.preview?.previewElement) return lute.HTML2Md(fragment.innerHTML).trimEnd();
+
+  fragment.querySelectorAll(codeBlockSelector).forEach((el) => {
+    const source = el.querySelector(':scope > pre:not([data-render]) > code');
+    const preview = el.querySelector(':scope > pre[data-render]');
+    if (!source?.textContent && preview?.querySelector('code')?.textContent) {
+      const code = preview.querySelector('code').cloneNode(false);
+      code.textContent = preview.querySelector('code').textContent;
+      const pre = document.createElement('pre');
+      pre.append(code);
+      if (source) source.parentElement.replaceWith(pre);
+      else preview.before(pre);
+    }
+    preview?.remove();
+  });
+  let md;
+  if (inner.currentMode === 'ir') {
+    fragment.querySelectorAll('h1,h2,h3,h4,h5,h6').forEach((heading) => {
+      const marker = '[data-type="heading-marker"]';
+      const original = heading.id && root.querySelector('#' + CSS.escape(heading.id));
+      const source = original && original.querySelector(marker);
+      if (source && !heading.querySelector(marker)) heading.prepend(source.cloneNode(true));
+    });
+    md = lute.VditorIRDOM2Md(fragment.innerHTML);
+  } else {
+    md = lute.VditorDOM2Md(fragment.innerHTML);
+  }
+  return cleanClipboardText(md).trimEnd();
+}
+
+function clipboardPlainText(html) {
+  const template = document.createElement('template');
+  template.innerHTML = html;
+  function text(node) {
+    if (node.nodeType === Node.TEXT_NODE) return node.data;
+    if (node.nodeType !== Node.ELEMENT_NODE) return '';
+    if (node.matches('br')) return '\n';
+    if (node.matches('img')) return node.alt;
+    if (node.matches('pre')) return node.textContent.replace(/\n$/, '') + '\n\n';
+    if (node.matches('tr')) return [...node.cells].map((cell) => text(cell).trim()).join('\t') + '\n';
+    const children = [...node.childNodes].filter((child) => child.nodeType !== Node.TEXT_NODE ||
+      child.data.trim() || !node.matches('table,thead,tbody,ul,ol,blockquote'));
+    const tail = node.matches('p,h1,h2,h3,h4,h5,h6,div,blockquote,ul,ol,table') ? '\n\n' :
+      node.matches('li') ? '\n' : '';
+    return children.map(text).join('') + tail;
+  }
+  return cleanClipboardText([...template.content.children].map(text).join('')).trimEnd();
+}
+
+function selectCodeSource(block, range) {
+  if (block.code === block.source && block.source.contains(range.startContainer) &&
+      block.source.contains(range.endContainer)) return;
+  block.source.parentElement.style.display = 'block';
+  block.source.normalize();
+  const length = block.clipped.toString().length;
+  const walker = document.createTreeWalker(block.source, NodeFilter.SHOW_TEXT);
+  const setPoint = (method, offset) => {
+    walker.currentNode = block.source;
+    while (walker.nextNode()) {
+      const node = walker.currentNode;
+      if (offset <= node.length) { range[method](node, offset); return; }
+      offset -= node.length;
+    }
+    range[method](block.source, block.source.childNodes.length);
+  };
+  setPoint('setStart', block.offset);
+  setPoint('setEnd', block.offset + length);
+}
+
+function syncCodeBlockPreview(inner, block) {
+  // Vditor 的 input 监听遇到末尾空格/换行会直接 return，需补同步预览与复制缓存。
+  if (!block?.block?.isConnected || !block.source) return;
+  const preview = block.block.querySelector(':scope > pre[data-render]');
+  if (!preview) return;
+  const lang = [...block.source.classList].find((name) => name.startsWith('language-'))?.slice(9) || '';
+  if (specialCodeLangs.has(lang)) return;
+  preview.innerHTML = block.source.outerHTML;
+  Vditor.highlightRender(Object.assign({}, inner.options.preview.hljs), preview, inner.options.cdn);
+  Vditor.codeRender(preview, inner.options.preview.hljs);
+  preview.querySelectorAll(copyButtonSelector).forEach(cleanCopyButton);
+}
+
+function clipboardRichHtml(range, fullHtml) {
+  const para = nodeElement(range.commonAncestorContainer)?.closest('p');
+  if (!para || !para.contains(range.startContainer) || !para.contains(range.endContainer)) return fullHtml;
+  const tpl = document.createElement('template');
+  tpl.innerHTML = fullHtml;
+  if (tpl.content.childNodes.length === 1 && tpl.content.firstElementChild?.tagName === 'P') {
+    return tpl.content.firstElementChild.innerHTML;
+  }
+  return fullHtml;
+}
+
+function updateClipboardEdit(inner, root) {
+  markDirty();
+  scheduleOutline();
+  inner.undo.addToUndoStack(inner);
+}
+
+function onEditorCopy(event) {
+  if (!event.clipboardData || nodeElement(event.target)?.closest('input,textarea')) return;
+  const selection = editorSelection();
+  if (!selection) {
+    // Vditor 的监听器在没有选区时会直接调用 getRangeAt(0)。
+    event.stopPropagation();
+    return;
+  }
+  const { inner, root, range } = selection;
+  if (!root.contains(event.target)) return;
+  const isIR = root === inner.ir.element;
+  const block = selectedCodeBlock(range);
+  if (isIR && !block) return;
+  const startCode = inlineCodeAt(range.startContainer);
+  const inline = startCode?.contains(range.endContainer) ? startCode : null;
+  let html = '';
+  let text;
+  if (block) text = isIR && block.hasFence ? codeMarkdown(block.text, block.source, true) : block.text;
+  else if (inline) text = cleanClipboardText(range.toString());
+  else {
+    const md = selectionMarkdown(inner, root, range);
+    const fullHtml = Lute.Sanitize(inner.lute.Md2HTML(md)).trim();
+    text = clipboardPlainText(fullHtml);
+    html = clipboardRichHtml(range, fullHtml);
+  }
+  event.clipboardData.setData('text/plain', text);
+  event.clipboardData.setData('text/html', html);
+  stopClipboardEvent(event);
+  if (event.type === 'cut' && root.isContentEditable) {
+    inner.undo.addToUndoStack(inner);
+    if (block && block.block.contains(range.startContainer)) {
+      selectCodeSource(block, range);
+      range.deleteContents();
+      const live = getSelection();
+      live.removeAllRanges();
+      live.addRange(range);
+      root.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'deleteByCut' }));
+      syncCodeBlockPreview(inner, block);
+      updateClipboardEdit(inner, root);
+    } else if (document.execCommand('delete')) {
+      updateClipboardEdit(inner, root);
+    }
+  }
+}
+
+editorHost.addEventListener('copy', onEditorCopy, true);
+editorHost.addEventListener('cut', onEditorCopy, true);
+
+editorHost.addEventListener('paste', (event) => {
+  const inner = vditor?.vditor;
+  const root = inner?.[inner.currentMode]?.element;
+  const selection = getSelection();
+  if (!root?.isContentEditable || !root.contains(event.target) || !selection.rangeCount ||
+      nodeElement(event.target)?.closest('input,textarea') ||
+      !event.clipboardData?.types.includes('text/plain')) return;
+  const range = selection.getRangeAt(0);
+  const block = selectedCodeBlock(range);
+  const inline = inlineCodeAt(range.startContainer);
+  if (!root.contains(range.startContainer) || !root.contains(range.endContainer) ||
+      (!block && !inline?.contains(range.endContainer))) return;
+  stopClipboardEvent(event);
+  inner.undo.addToUndoStack(inner);
+  if (block) selectCodeSource(block, range);
+  const text = cleanClipboardText(event.clipboardData.getData('text/plain')).replace(/\r\n?/g, '\n');
+  range.deleteContents();
+  range.insertNode(document.createTextNode(text));
+  range.collapse(false);
+  if (inline && inner.currentMode === 'wysiwyg') {
+    inline.dataset.marker = backtickFence(inline.textContent, 1);
+  }
+  selection.removeAllRanges();
+  selection.addRange(range);
+  root.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertFromPaste' }));
+  if (block) syncCodeBlockPreview(inner, block);
+  updateClipboardEdit(inner, root);
+}, true);
+
+async function copySelectionMarkdown() {
+  const selection = editorSelection();
+  if (!selection) return;
+  const { inner, root, range } = selection;
+  const block = selectedCodeBlock(range);
+  const inline = inlineCodeAt(range.startContainer);
+  const md = selectionMarkdown(inner, root, range, block,
+    inline?.contains(range.endContainer) ? inline : null);
+  if (md) await writeClipboardText(md);
+}
+
 function createEditor(initialValue) {
   editorReady = new Promise((resolve) => {
     vditor = new Vditor('vditor', {
@@ -820,6 +1155,10 @@ function createEditor(initialValue) {
     input: () => { markDirty(); scheduleOutline(); },
     blur: () => { if (dirty) flushDraft(); },
     after: () => {
+      vditor.vditor.options.preview.hljs.renderMenu = (_code, menu) => {
+        cleanCopyButton(menu.querySelector(':scope > span'));
+      };
+      editorHost.querySelectorAll(copyButtonSelector).forEach(cleanCopyButton);
       // 深色皮肤：皮肤由构造参数带上，内容/代码高亮主题要在这里补一次
       // （包括启动和模式切换重建，两处都走到）
       if (theme === 'graphite') {
@@ -1078,6 +1417,7 @@ bridge.onMenuAction(async (action, payload) => {
     }
     case 'edit:fixCn': fixTypography(); break;
     case 'edit:undoFixCn': undoTypography(); break;
+    case 'edit:copyMd': await copySelectionMarkdown(); break;
     case 'publish:wechat': openWechatPicker(); break;
     case 'edit:undo':
       try { vditor.focus(); vditor.vditor.undo.undo(vditor.vditor); } catch (e) {}
