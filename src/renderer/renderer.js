@@ -798,6 +798,8 @@ const bootReady = new Promise((r) => { bootResolve = r; });
 const editorHost = document.getElementById('vditor');
 const copyButtonSelector = '.vditor-copy > span';
 const codeBlockSelector = '[data-type="code-block"]';
+const renderBlockSelector = '.vditor-wysiwyg__block, .vditor-ir__node';
+const renderPreviewSelector = ':scope > .vditor-wysiwyg__preview, :scope > .vditor-ir__preview';
 const specialCodeLangs = new Set([
   'abc', 'mermaid', 'smiles', 'markmap', 'flowchart',
   'echarts', 'mindmap', 'plantuml', 'graphviz', 'wavedrom', 'math'
@@ -864,15 +866,71 @@ editorHost.addEventListener('click', async (event) => {
   }
 }, true);
 
+function isHiddenSource(block, source) {
+  if (!source) return false;
+  if (block.classList.contains('vditor-ir__node')) {
+    return !block.classList.contains('vditor-ir__node--expand');
+  }
+  return getComputedStyle(source).display === 'none';
+}
+
+function hasVisiblePreviewSelection(preview, range) {
+  if (!range.intersectsNode(preview)) return false;
+  const clipped = document.createRange();
+  clipped.selectNodeContents(preview);
+  if (clipped.isPointInRange(range.startContainer, range.startOffset)) {
+    clipped.setStart(range.startContainer, range.startOffset);
+  }
+  if (clipped.isPointInRange(range.endContainer, range.endOffset)) {
+    clipped.setEnd(range.endContainer, range.endOffset);
+  }
+  if (clipped.collapsed) return false;
+  const frag = document.createElement('div');
+  frag.append(clipped.cloneContents());
+  frag.querySelectorAll('.vditor-copy').forEach((el) => el.remove());
+  if (cleanClipboardText(frag.textContent).length > 0) return true;
+  return Boolean(frag.querySelector('img, svg, canvas, video, audio, hr, table'));
+}
+
+function trimHiddenRenderBlockEdges(rawRange) {
+  const range = rawRange.cloneRange();
+  let trimmed = false;
+  // 浏览器三击整行或拖到行尾时，选区终点常落到下一块可见内容起点（offset=0）；
+  // 若下一块是 Vditor 的双 DOM 渲染块（隐藏源码 + 可见预览），会把整份隐藏源码误吞进选区。
+  while (true) {
+    const endBlock = nodeElement(range.endContainer)?.closest(renderBlockSelector);
+    if (!endBlock || endBlock.contains(range.startContainer)) break;
+    const preview = endBlock.querySelector(renderPreviewSelector);
+    const source = preview?.previousElementSibling;
+    if (!preview || !isHiddenSource(endBlock, source)) break;
+    if (hasVisiblePreviewSelection(preview, range)) break;
+    range.setEndBefore(endBlock);
+    trimmed = true;
+  }
+  while (true) {
+    const startBlock = nodeElement(range.startContainer)?.closest(renderBlockSelector);
+    if (!startBlock || startBlock.contains(range.endContainer)) break;
+    const preview = startBlock.querySelector(renderPreviewSelector);
+    const source = preview?.previousElementSibling;
+    if (!preview || !isHiddenSource(startBlock, source)) break;
+    if (hasVisiblePreviewSelection(preview, range)) break;
+    range.setStartAfter(startBlock);
+    trimmed = true;
+  }
+  return { range, trimmed };
+}
+
 function editorSelection() {
   const inner = vditor?.vditor;
   const selection = getSelection();
   if (!inner?.lute || !selection.rangeCount) return null;
-  const range = selection.getRangeAt(0);
+  const rawRange = selection.getRangeAt(0);
   const root = [inner[inner.currentMode]?.element, inner.preview?.previewElement].find(
-    (el) => el?.contains(range.startContainer) && el.contains(range.endContainer)
+    (el) => el?.contains(rawRange.startContainer) && el.contains(rawRange.endContainer)
   );
-  return root && !range.collapsed ? { inner, root, range } : null;
+  if (!root || rawRange.collapsed) return null;
+  const { range, trimmed } = trimHiddenRenderBlockEdges(rawRange);
+  return !range.collapsed ? { inner, root, range, rawRange, trimmed } : null;
 }
 
 function selectedCodeBlock(range) {
@@ -970,7 +1028,7 @@ function selectionMarkdown(inner, root, range, block, inline) {
   } else {
     md = lute.VditorDOM2Md(fragment.innerHTML);
   }
-  return cleanClipboardText(md).trimEnd();
+  return cleanClipboardText(md).replace(/\n+$/, '');
 }
 
 function clipboardPlainText(html) {
@@ -989,7 +1047,7 @@ function clipboardPlainText(html) {
       node.matches('li') ? '\n' : '';
     return children.map(text).join('') + tail;
   }
-  return cleanClipboardText([...template.content.children].map(text).join('')).trimEnd();
+  return cleanClipboardText([...template.content.children].map(text).join('')).replace(/\n+$/, '');
 }
 
 function selectCodeSource(block, range) {
@@ -1050,22 +1108,27 @@ function onEditorCopy(event) {
     event.stopPropagation();
     return;
   }
-  const { inner, root, range } = selection;
+  const { inner, root, range, trimmed } = selection;
   if (!root.contains(event.target)) return;
   const isIR = root === inner.ir.element;
   const block = selectedCodeBlock(range);
-  if (isIR && !block) return;
+  if (isIR && !block && !trimmed) return;
   const startCode = inlineCodeAt(range.startContainer);
   const inline = startCode?.contains(range.endContainer) ? startCode : null;
   let html = '';
   let text;
   if (block) text = isIR && block.hasFence ? codeMarkdown(block.text, block.source, true) : block.text;
+  else if (isIR) text = selectionMarkdown(inner, root, range);
   else if (inline) text = cleanClipboardText(range.toString());
   else {
     const md = selectionMarkdown(inner, root, range);
     const fullHtml = Lute.Sanitize(inner.lute.Md2HTML(md)).trim();
     text = clipboardPlainText(fullHtml);
     html = clipboardRichHtml(range, fullHtml);
+    if (!text) {
+      const fallback = cleanClipboardText(range.toString());
+      if (fallback) { text = fallback; html = ''; }
+    }
   }
   event.clipboardData.setData('text/plain', text);
   event.clipboardData.setData('text/html', html);
@@ -1081,8 +1144,15 @@ function onEditorCopy(event) {
       root.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'deleteByCut' }));
       syncCodeBlockPreview(inner, block);
       updateClipboardEdit(inner, root);
-    } else if (document.execCommand('delete')) {
-      updateClipboardEdit(inner, root);
+    } else {
+      if (trimmed) {
+        const live = getSelection();
+        live.removeAllRanges();
+        live.addRange(range);
+      }
+      if (document.execCommand('delete')) {
+        updateClipboardEdit(inner, root);
+      }
     }
   }
 }
