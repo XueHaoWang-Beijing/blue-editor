@@ -71,8 +71,8 @@ export async function checkForUpdates(): Promise<UpdateInfo> {
     // 纯浏览器调试环境：给一个演示态，方便验收 UI
     return {
       mode: 'manual',
-      currentVersion: '1.0.0',
-      latestVersion: '1.0.0',
+      currentVersion: '1.0.1',
+      latestVersion: '1.0.1',
       hasUpdate: false,
       releaseName: '本地调试模式',
       releaseNotes: '当前处于浏览器预览环境，在线更新检查在桌面应用中可用。',
@@ -84,7 +84,7 @@ export async function checkForUpdates(): Promise<UpdateInfo> {
     };
   }
 
-  const currentVersion = await bridge.getAppVersion().catch(() => '1.0.0');
+  const currentVersion = await bridge.getAppVersion().catch(() => '1.0.1');
   let downgradeReason = '';
   let autoUpdate: Update | null = null;
 
@@ -150,7 +150,7 @@ export async function checkForUpdates(): Promise<UpdateInfo> {
  * 用于用户在弹窗里主动「改用手动更新」或自动安装失败后兜底，避免再次回到自动通道。
  */
 export async function checkGithubOnly(reason: string): Promise<UpdateInfo> {
-  const currentVersion = await bridge.getAppVersion().catch(() => '1.0.0');
+  const currentVersion = await bridge.getAppVersion().catch(() => '1.0.1');
   try {
     const gh: GithubReleaseInfo = await bridge.checkGithubRelease();
     return {

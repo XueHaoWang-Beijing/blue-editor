@@ -1,7 +1,8 @@
 // 编辑器组装工厂：整合 TipTap 真所见即所得内核、图片自动压缩落盘、专注/打字机模式与大纲提取
 
-import { Editor } from '@tiptap/core';
-import { EditorState } from '@tiptap/pm/state';
+import { Editor, type Range } from '@tiptap/core';
+import { EditorState, Plugin, PluginKey } from '@tiptap/pm/state';
+import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import StarterKit from '@tiptap/starter-kit';
 import Link from '@tiptap/extension-link';
 import Placeholder from '@tiptap/extension-placeholder';
@@ -23,6 +24,8 @@ import { SlashMenuController } from './slash';
 import { BubbleToolbarController, TableToolbarController } from './table-bar';
 import { bridge } from '../services/bridge';
 import { editorJsonToMarkdown, markdownToEditorHtml } from '../services/markdown';
+
+const findHighlightKey = new PluginKey<DecorationSet>('findHighlight');
 
 export interface HeadingItem {
   level: number;
@@ -233,6 +236,19 @@ export function createBlueEditor(opts: EditorHostOptions) {
     },
   });
 
+  editor.registerPlugin(new Plugin({
+    key: findHighlightKey,
+    state: {
+      init: () => DecorationSet.empty,
+      apply(tr, previous) {
+        const hit: Range | null | undefined = tr.getMeta(findHighlightKey);
+        if (hit) return DecorationSet.create(tr.doc, [Decoration.inline(hit.from, hit.to, { class: 'find-match' })]);
+        return hit === null || tr.docChanged ? DecorationSet.empty : previous;
+      },
+    },
+    props: { decorations: (state) => findHighlightKey.getState(state) },
+  }));
+
   slashCtrl = new SlashMenuController(opts.slashMenuEl, editor);
   tableCtrl = new TableToolbarController(opts.tableBarEl, editor);
   bubbleCtrl = new BubbleToolbarController(opts.bubbleBarEl, editor, {
@@ -279,6 +295,10 @@ export function createBlueEditor(opts: EditorHostOptions) {
         }
       });
       return out;
+    },
+    showFindMatch(hit: Range | null): void {
+      editor.view.dispatch(editor.state.tr.setMeta(findHighlightKey, hit));
+      if (hit) editor.view.dom.querySelector('.find-match')?.scrollIntoView({ block: 'center', inline: 'nearest' });
     },
     scrollToPos(pos: number): void {
       editor.chain().focus().setTextSelection(Math.min(pos + 1, editor.state.doc.content.size)).run();

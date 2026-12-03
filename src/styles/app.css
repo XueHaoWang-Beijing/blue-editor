@@ -817,6 +817,11 @@ body.focus-mode .ProseMirror > *:hover {
   font-variant-numeric: tabular-nums;
 }
 
+.ProseMirror .find-match {
+  background: Mark;
+  color: MarkText;
+}
+
 /* ---------- 浮动菜单：斜杠命令 / 表格工具条 / 文本气泡 ---------- */
 .floating-menu {
   position: fixed;

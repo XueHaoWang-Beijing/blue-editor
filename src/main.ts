@@ -619,6 +619,7 @@ function closeFindBar(): void {
   $('findbar').classList.add('hidden');
   findHits = [];
   findIdx = -1;
+  blueEd.showFindMatch(null);
 }
 
 function rebuildFindHits(term: string): void {
@@ -627,6 +628,7 @@ function rebuildFindHits(term: string): void {
   const q = term.toLowerCase();
   if (!q) {
     $('find-count').textContent = '0/0';
+    blueEd.showFindMatch(null);
     return;
   }
   blueEd.editor.state.doc.descendants((node, pos) => {
@@ -638,6 +640,7 @@ function rebuildFindHits(term: string): void {
     return true;
   });
   $('find-count').textContent = findHits.length ? `0/${findHits.length}` : '0/0';
+  if (!findHits.length) blueEd.showFindMatch(null);
 }
 
 function jumpFind(step: number): void {
@@ -646,9 +649,7 @@ function jumpFind(step: number): void {
   if (!findHits.length) rebuildFindHits(term);
   if (!findHits.length) return;
   findIdx = ((findIdx + step) % findHits.length + findHits.length) % findHits.length;
-  const hit = findHits[findIdx];
-  blueEd.editor.commands.setTextSelection(hit);
-  blueEd.scrollToPos(hit.from);
+  blueEd.showFindMatch(findHits[findIdx]);
   $('find-count').textContent = `${findIdx + 1}/${findHits.length}`;
 }
 
@@ -1198,7 +1199,7 @@ async function openUpdateDialog(force = true): Promise<void> {
   const dlg = $<HTMLDialogElement>('update-dialog');
   if (updBusy) return;
   updBusy = true;
-  const curVer = await bridge.getAppVersion().catch(() => '1.0.0');
+  const curVer = await bridge.getAppVersion().catch(() => '1.0.1');
   renderUpdateDialog(
     {
       mode: 'manual',
@@ -1549,7 +1550,11 @@ function bindEvents(): void {
     jumpFind(1);
   });
   $<HTMLInputElement>('find-input').addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') jumpFind(e.shiftKey ? -1 : 1);
+    if (e.isComposing) return;
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      jumpFind(e.shiftKey ? -1 : 1);
+    }
     if (e.key === 'Escape') closeFindBar();
   });
   $('find-prev').addEventListener('click', () => jumpFind(-1));
