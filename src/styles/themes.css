@@ -1,0 +1,161 @@
+/* ==========================================================================
+   Blue Editor v1.0 四套灵魂皮肤：北欧 / 宣墨 / 石墨 / 硬蓝
+   遵循现代 color-scheme + accent-color + scrollbar-color 规范
+   ========================================================================== */
+
+:root {
+  color-scheme: light;
+  --font-body: -apple-system, BlinkMacSystemFont, "Inter", "PingFang SC", "Segoe UI", "Microsoft YaHei", sans-serif;
+  --font-mono: "JetBrains Mono", "Cascadia Code", Consolas, Menlo, monospace;
+
+  --ui-bg: #ffffff;
+  --ui-panel: #f7f8fa;
+  --ui-card: #ffffff;
+  --ui-hover: rgba(15, 23, 42, 0.045);
+  --ui-border: #e8ecf1;
+  --ui-border2: #d4dbe4;
+  --ui-text: #181d27;
+  --ui-text2: #535862;
+  --ui-muted: #8a9099;
+  --ui-accent: #3b5bf5;
+  --ui-accent-soft: #eef2ff;
+  --ui-accent-text: #ffffff;
+  --ui-code-bg: #f6f8fb;
+  --ui-quote-bg: #f8f9fc;
+  --ui-radius: 8px;
+  --ui-shadow: 0 12px 32px rgba(15, 23, 42, 0.12);
+  --diff-add-bg: #e6ffec;
+  --diff-add: #1a7f37;
+  --diff-del-bg: #ffebe9;
+  --diff-del: #cf222e;
+
+  accent-color: var(--ui-accent);
+  scrollbar-color: var(--ui-border2) transparent;
+}
+
+/* ========== 1. 北欧 Nordic：克制留白 + 皇家靛蓝 ========== */
+html[data-skin="nordic"] {
+  color-scheme: light;
+}
+
+/* ========== 2. 宣墨 Zen：宣纸微纹 + 衬线书卷 + 朱砂点睛 ========== */
+html[data-skin="zen"] {
+  color-scheme: light;
+  --font-body: "Songti SC", "STSong", "Noto Serif CJK SC", "Source Han Serif SC", "SimSun", Georgia, serif;
+  --font-mono: "Cascadia Mono", "Courier New", monospace;
+  --ui-bg: #f6f3eb;
+  --ui-panel: #eee8da;
+  --ui-card: #fbf9f4;
+  --ui-hover: rgba(160, 140, 110, 0.14);
+  --ui-border: #e2dbc6;
+  --ui-border2: #cbc1a8;
+  --ui-text: #242924;
+  --ui-text2: #64675f;
+  --ui-muted: #95968d;
+  --ui-accent: #b83b26;
+  --ui-accent-soft: #eadfd3;
+  --ui-code-bg: #ece5d5;
+  --ui-quote-bg: #f0eadc;
+  --ui-radius: 4px;
+}
+
+html[data-skin="zen"] #wysiwyg-scroll {
+  background-color: var(--ui-bg);
+  background-image: radial-gradient(#dfd7c2 0.75px, transparent 0.75px);
+  background-size: 18px 18px;
+}
+
+html[data-skin="zen"] .ProseMirror h1,
+html[data-skin="zen"] .ProseMirror h2 {
+  border-bottom: 1px dashed #cbc1a8;
+  padding-bottom: 0.25em;
+}
+
+/* ========== 3. 石墨 Graphite：深邃哑光灰 + 知性蓝 ========== */
+html[data-skin="graphite"] {
+  color-scheme: dark;
+  --ui-bg: #121418;
+  --ui-panel: #171a20;
+  --ui-card: #1d2027;
+  --ui-hover: rgba(255, 255, 255, 0.06);
+  --ui-border: #252933;
+  --ui-border2: #343a47;
+  --ui-text: #eceef2;
+  --ui-text2: #9aa0ad;
+  --ui-muted: #646b78;
+  --ui-accent: #5593ff;
+  --ui-accent-soft: rgba(85, 147, 255, 0.16);
+  --ui-code-bg: #191c23;
+  --ui-quote-bg: #181b22;
+  --ui-shadow: 0 16px 40px rgba(0, 0, 0, 0.55);
+  --diff-add-bg: #12281e;
+  --diff-add: #4ade80;
+  --diff-del-bg: #33191d;
+  --diff-del: #f87171;
+}
+
+/* ========== 4. 硬蓝 Swiss：瑞士包豪斯 + 锐利黑框 + 克莱因蓝 ========== */
+html[data-skin="swiss"] {
+  color-scheme: light;
+  --font-body: "Helvetica Neue", "Helvetica", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --font-mono: "SF Mono", Consolas, monospace;
+  --ui-bg: #ffffff;
+  --ui-panel: #f1f3f7;
+  --ui-card: #ffffff;
+  --ui-hover: #e4e8f0;
+  --ui-border: #cbd1dc;
+  --ui-border2: #000000;
+  --ui-text: #000000;
+  --ui-text2: #434a58;
+  --ui-muted: #7d8696;
+  --ui-accent: #0038ff;
+  --ui-accent-soft: #eef1ff;
+  --ui-code-bg: #f4f6fa;
+  --ui-quote-bg: #f7f9fc;
+  --ui-radius: 0px;
+  --ui-shadow: 4px 4px 0 #000000;
+}
+
+html[data-skin="swiss"] .ProseMirror h1 {
+  font-weight: 900;
+  letter-spacing: -0.04em;
+  border-bottom: 3px solid #000;
+  padding-bottom: 0.2em;
+}
+
+html[data-skin="swiss"] .ProseMirror blockquote,
+html[data-skin="swiss"] .code-block-wrap,
+html[data-skin="swiss"] .ProseMirror table,
+html[data-skin="swiss"] .modal-box,
+html[data-skin="swiss"] .cmd-wrap,
+html[data-skin="swiss"] .floating-menu,
+html[data-skin="swiss"] .floating-bar {
+  border: 2px solid #000 !important;
+  box-shadow: 4px 4px 0 #000 !important;
+}
+
+/* 代码语法高亮（hljs / lowlight，按浅深皮肤双套配色） */
+.hljs-comment, .hljs-quote { color: #6a737d; font-style: italic; }
+.hljs-keyword, .hljs-selector-tag, .hljs-subst { color: #cf222e; font-weight: 500; }
+.hljs-string, .hljs-doctag, .hljs-regexp { color: #0a3069; }
+.hljs-title, .hljs-section, .hljs-selector-id { color: #8250df; }
+.hljs-number, .hljs-literal, .hljs-variable, .hljs-attr { color: #0550ae; }
+.hljs-built_in, .hljs-type, .hljs-class .hljs-title { color: #953800; }
+.hljs-symbol, .hljs-bullet, .hljs-link { color: #0550ae; }
+
+html[data-skin="graphite"] .hljs-comment,
+html[data-skin="graphite"] .hljs-quote { color: #8b949e; }
+html[data-skin="graphite"] .hljs-keyword,
+html[data-skin="graphite"] .hljs-selector-tag,
+html[data-skin="graphite"] .hljs-subst { color: #ff7b72; }
+html[data-skin="graphite"] .hljs-string,
+html[data-skin="graphite"] .hljs-doctag,
+html[data-skin="graphite"] .hljs-regexp { color: #a5d6ff; }
+html[data-skin="graphite"] .hljs-title,
+html[data-skin="graphite"] .hljs-section { color: #d2a8ff; }
+html[data-skin="graphite"] .hljs-number,
+html[data-skin="graphite"] .hljs-literal,
+html[data-skin="graphite"] .hljs-variable,
+html[data-skin="graphite"] .hljs-attr { color: #79c0ff; }
+html[data-skin="graphite"] .hljs-built_in,
+html[data-skin="graphite"] .hljs-type { color: #ffa657; }

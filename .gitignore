@@ -1,6 +1,10 @@
 node_modules/
 dist/
+src-tauri/target/
 *.log
+*.key
+*.pem
+*.sig
 .DS_Store
 Thumbs.db
 licenses/

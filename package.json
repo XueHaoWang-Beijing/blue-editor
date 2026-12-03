@@ -1,78 +1,49 @@
 {
   "name": "blue-editor",
-  "version": "0.5.6",
-  "description": "Blue Editor — lightweight, offline-first WYSIWYG Markdown editor (Electron + Vditor)",
-  "author": "betterblue",
-  "license": "MIT",
-  "main": "src/main.js",
-  "scripts": {
-    "start": "electron .",
-    "dist": "node scripts/collect-licenses.js && electron-builder --win"
-  },
-  "build": {
-    "appId": "blue.editor",
-    "productName": "Blue Editor",
-    "directories": {
-      "output": "dist"
-    },
-    "files": [
-      "src/**/*",
-      "node_modules/vditor/**/*",
-      "node_modules/electron-updater/**/*",
-      "package.json"
-    ],
-    "publish": [
-      {
-        "provider": "github",
-        "owner": "betterblueblue",
-        "repo": "blue-editor"
-      }
-    ],
-    "extraResources": [
-      {
-        "from": "LICENSE",
-        "to": "licenses/Blue Editor-LICENSE.txt"
-      },
-      {
-        "from": "THIRD_PARTY_NOTICES.md",
-        "to": "licenses/THIRD_PARTY_NOTICES.md"
-      },
-      {
-        "from": "licenses",
-        "to": "licenses"
-      }
-    ],
-    "win": {
-      "target": [
-        "nsis",
-        "portable"
-      ],
-      "icon": "build/icon.png"
-    },
-    "portable": {
-      "artifactName": "${productName}-${version}-portable.${ext}"
-    },
-    "nsis": {
-      "oneClick": false,
-      "allowToChangeInstallationDirectory": true,
-      "shortcutName": "Blue Editor"
-    },
-    "fileAssociations": [
-      {
-        "ext": "md",
-        "name": "Markdown",
-        "role": "Editor"
-      }
-    ]
-  },
+  "version": "1.0.0",
+  "description": "Blue Editor v1.0 — 极轻极快的中文所见即所得 Markdown 写作与发布台（Tauri 2 + ProseMirror）",
   "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "tauri": "tauri",
+    "tauri:release": "tauri build --config src-tauri/tauri.release.conf.json"
+  },
   "dependencies": {
+    "@tauri-apps/api": "^2.5.0",
+    "@tauri-apps/plugin-dialog": "^2.2.0",
+    "@tauri-apps/plugin-opener": "^2.2.0",
+    "@tauri-apps/plugin-process": "^2.4.0",
+    "@tauri-apps/plugin-updater": "^2.14.1",
+    "@tiptap/core": "^2.11.5",
+    "@tiptap/extension-code-block-lowlight": "^2.11.5",
+    "@tiptap/extension-image": "^2.11.5",
+    "@tiptap/extension-link": "^2.11.5",
+    "@tiptap/extension-placeholder": "^2.11.5",
+    "@tiptap/extension-table": "^2.11.5",
+    "@tiptap/extension-table-cell": "^2.11.5",
+    "@tiptap/extension-table-header": "^2.11.5",
+    "@tiptap/extension-table-row": "^2.11.5",
+    "@tiptap/extension-task-item": "^2.11.5",
+    "@tiptap/extension-task-list": "^2.11.5",
+    "@tiptap/extension-typography": "^2.11.5",
+    "@tiptap/pm": "^2.11.5",
+    "@tiptap/starter-kit": "^2.11.5",
     "diff-match-patch": "^1.0.5",
-    "electron-updater": "^6.8.9",
-    "vditor": "^4.0.0"
+    "docx": "^9.5.0",
+    "katex": "^0.16.21",
+    "lowlight": "^3.3.0",
+    "markdown-it": "^14.1.0",
+    "markdown-it-task-lists": "^2.1.1"
   },
   "devDependencies": {
-    "electron": "^44.7.0",
-    "electron-builder": "^26.15.3"
+    "@tauri-apps/cli": "^2.5.0",
+    "@types/diff-match-patch": "^1.0.36",
+    "@types/katex": "^0.16.7",
+    "@types/markdown-it": "^14.1.2",
+    "typescript": "^5.8.2",
+    "vite": "^6.2.2"
   }
 }

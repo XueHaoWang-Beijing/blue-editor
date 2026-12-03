@@ -1,0 +1,126 @@
+<svg width="920" height="476" viewBox="0 0 920 476" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="920" y2="476" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0F172A"/>
+      <stop offset="100%" stop-color="#090D1A"/>
+    </linearGradient>
+    <linearGradient id="newCard" x1="480" y1="76" x2="884" y2="444" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#142244"/>
+      <stop offset="100%" stop-color="#0D162C"/>
+    </linearGradient>
+    <linearGradient id="newBorder" x1="480" y1="76" x2="884" y2="444" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#60A5FA" stop-opacity="0.7"/>
+      <stop offset="100%" stop-color="#2563EB" stop-opacity="0.28"/>
+    </linearGradient>
+    <linearGradient id="arrowGrad" x1="434" y1="258" x2="486" y2="258" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#3B82F6"/>
+      <stop offset="100%" stop-color="#38BDF8"/>
+    </linearGradient>
+    <!-- 新版微缩图标渐变 -->
+    <linearGradient id="miniBg" x1="0" y1="0" x2="44" y2="44" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1E315C"/>
+      <stop offset="100%" stop-color="#080D1A"/>
+    </linearGradient>
+  </defs>
+
+  <style>
+    .f { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI", "Microsoft YaHei", sans-serif; }
+    .mono { font-family: "JetBrains Mono", Consolas, Menlo, monospace; }
+  </style>
+
+  <!-- 整体卡片 -->
+  <rect x="1" y="1" width="918" height="474" rx="18" fill="url(#bg)" stroke="#1E293B" stroke-width="2"/>
+
+  <!-- 标题栏 -->
+  <text x="36" y="44" class="f" font-size="19" font-weight="700" fill="#F8FAFC">架构与核心体验跃迁：为什么值得升级到 v1.0？</text>
+  <text x="36" y="66" class="f" font-size="12.5" fill="#94A3B8">从「传统重壳编辑工具」进化为「极速现代写作与一稿多发工作台」</text>
+
+  <!-- 左侧：老版本 v0.5.x 卡片 -->
+  <g transform="translate(36, 86)">
+    <rect width="388" height="358" rx="14" fill="#111827" stroke="#263143" stroke-width="1.4"/>
+    <!-- 老版图标缩略 + 标题 -->
+    <g transform="translate(20, 18)">
+      <rect width="36" height="36" rx="9" fill="#2A74B8"/>
+      <rect x="10" y="7" width="16" height="22" rx="1.5" fill="#F8FAFC"/>
+      <rect x="13" y="13" width="10" height="2.2" fill="#2A74B8"/>
+      <rect x="13" y="17.5" width="10" height="2.2" fill="#2A74B8"/>
+      <rect x="13" y="22" width="6.5" height="2.2" fill="#2A74B8"/>
+      <text x="48" y="16" class="f" font-size="15" font-weight="700" fill="#CBD5E1">老版本 v0.5.x</text>
+      <text x="48" y="33" class="mono" font-size="11.5" fill="#64748B">Electron 44 + Vditor 4</text>
+    </g>
+    <line x1="20" y1="68" x2="368" y2="68" stroke="#1E293B" stroke-width="1"/>
+
+    <!-- 老版特性条（6 行） -->
+    <g transform="translate(20, 92)" class="f" font-size="12.5">
+      <circle cx="6" cy="-4" r="3.5" fill="#64748B"/>
+      <text x="18" y="0" fill="#94A3B8"><tspan font-weight="600" fill="#CBD5E1">多窗口单文档：</tspan>每开一篇新文档起一个新进程</text>
+
+      <circle cx="6" cy="36" r="3.5" fill="#64748B"/>
+      <text x="18" y="40" fill="#94A3B8"><tspan font-weight="600" fill="#CBD5E1">传统菜单交互：</tspan>切模式重建 DOM，撤销栈重置</text>
+
+      <circle cx="6" cy="76" r="3.5" fill="#64748B"/>
+      <text x="18" y="80" fill="#94A3B8"><tspan font-weight="600" fill="#CBD5E1">导出强依赖外装：</tspan>导出 Word 需自行装 Pandoc</text>
+
+      <circle cx="6" cy="116" r="3.5" fill="#64748B"/>
+      <text x="18" y="120" fill="#94A3B8"><tspan font-weight="600" fill="#CBD5E1">发布单一：</tspan>仅支持公众号，无金句卡片与多平台</text>
+
+      <circle cx="6" cy="156" r="3.5" fill="#64748B"/>
+      <text x="18" y="160" fill="#94A3B8"><tspan font-weight="600" fill="#CBD5E1">中文排版还原：</tspan>改完需进菜单单独点「撤销修正」</text>
+
+      <circle cx="6" cy="196" r="3.5" fill="#64748B"/>
+      <text x="18" y="200" fill="#94A3B8"><tspan font-weight="600" fill="#CBD5E1">检索与更新：</tspan>仅页内查找；绿色版不支持在线更新</text>
+    </g>
+
+    <!-- 老版优势标注 -->
+    <rect x="20" y="314" width="348" height="28" rx="7" fill="#1E293B" fill-opacity="0.72"/>
+    <text x="32" y="332" class="f" font-size="11.2" fill="#94A3B8">特色保留：Mermaid / ECharts 图表、Pandoc 学术格式导入</text>
+  </g>
+
+  <!-- 中间跃迁徽章箭头 -->
+  <g transform="translate(436, 240)">
+    <circle cx="24" cy="24" r="22" fill="#132245" stroke="#3B82F6" stroke-width="1.6"/>
+    <path d="M15 24 H33 M26 17 L33 24 L26 31" stroke="url(#arrowGrad)" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+
+  <!-- 右侧：新版本 v1.0 卡片 -->
+  <g transform="translate(496, 86)">
+    <rect width="388" height="358" rx="14" fill="url(#newCard)" stroke="url(#newBorder)" stroke-width="1.6"/>
+    <!-- 新版靛墨羽锋图标 + 标题 -->
+    <g transform="translate(20, 18)">
+      <rect width="36" height="36" rx="9" fill="url(#miniBg)" stroke="#8FB8FF" stroke-opacity="0.45" stroke-width="1"/>
+      <path d="M27.5 8 C27.2 15.5 23.2 22.5 17 26 C14.2 27.6 11.4 28.2 9.2 28.5 L27.5 8 Z" fill="#C4DAFF"/>
+      <path d="M27.5 8 C20.6 8.3 14.5 13 11.8 19.6 C10.4 22.6 9.6 25.8 9.2 28.5 L27.5 8 Z" fill="#FFFFFF"/>
+      <path d="M9.8 27.8 L21 15.4" stroke="#2E58F5" stroke-width="1.8" stroke-linecap="round"/>
+      <text x="48" y="16" class="f" font-size="15" font-weight="700" fill="#F8FAFC">新版本 v1.0</text>
+      <rect x="148" y="2" width="52" height="18" rx="9" fill="#2563EB"/>
+      <text x="174" y="14.5" text-anchor="middle" class="f" font-size="10.5" font-weight="700" fill="#FFFFFF">全新重构</text>
+      <text x="48" y="33" class="mono" font-size="11.5" fill="#7DD3FC">Tauri 2 (Rust) + ProseMirror</text>
+    </g>
+    <line x1="20" y1="68" x2="368" y2="68" stroke="#1E3A6E" stroke-width="1"/>
+
+    <!-- 新版跃迁点（6 行） -->
+    <g transform="translate(20, 92)" class="f" font-size="12.5">
+      <circle cx="6" cy="-4" r="3.5" fill="#38BDF8"/>
+      <text x="18" y="0" fill="#CBD5E1"><tspan font-weight="700" fill="#FFFFFF">单窗多标签 + 分屏：</tspan>左右实时对照，内存大幅锐减</text>
+
+      <circle cx="6" cy="36" r="3.5" fill="#38BDF8"/>
+      <text x="18" y="40" fill="#CBD5E1"><tspan font-weight="700" fill="#FFFFFF">现代键盘流 + 速查：</tspan>/ 斜杠、Ctrl+K、F1 速查直达</text>
+
+      <circle cx="6" cy="76" r="3.5" fill="#38BDF8"/>
+      <text x="18" y="80" fill="#CBD5E1"><tspan font-weight="700" fill="#FFFFFF">零依赖导出全栈：</tspan>原生 Word + 静默无页眉页脚 PDF</text>
+
+      <circle cx="6" cy="116" r="3.5" fill="#38BDF8"/>
+      <text x="18" y="120" fill="#CBD5E1"><tspan font-weight="700" fill="#FFFFFF">一稿多发 + 金句卡：</tspan>公众号/知乎/掘金 + 2× 分享图</text>
+
+      <circle cx="6" cy="156" r="3.5" fill="#38BDF8"/>
+      <text x="18" y="160" fill="#CBD5E1"><tspan font-weight="700" fill="#FFFFFF">沉浸写作与原生撤回：</tspan>专注/打字机 + Ctrl+Z 撤排版</text>
+
+      <circle cx="6" cy="196" r="3.5" fill="#38BDF8"/>
+      <text x="18" y="200" fill="#CBD5E1"><tspan font-weight="700" fill="#FFFFFF">全搜 + 双保险更新：</tspan>Rust 毫秒全搜 + 自动/手动兜底</text>
+    </g>
+
+    <!-- 新版亮点总结条 -->
+    <rect x="20" y="314" width="348" height="28" rx="7" fill="#1D4ED8" fill-opacity="0.28" stroke="#3B82F6" stroke-opacity="0.35"/>
+    <text x="32" y="332" class="f" font-size="11.2" font-weight="600" fill="#BAE6FD">全部打包仅 3.35 MB · 4 套皮肤 · 粘贴自动压图拖拽缩放</text>
+  </g>
+</svg>

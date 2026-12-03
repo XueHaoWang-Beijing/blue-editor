@@ -1,97 +1,129 @@
-# <img src="docs/logo.png" width="32" alt="Blue Editor"> Blue Editor
+# <img src="src-tauri/icons/app-icon.svg" width="36" align="absmiddle" alt="Blue Editor"> Blue Editor v1.0
 
-轻量、离线优先的所见即所得 Markdown 桌面编辑器。
+极轻、极快、完全本地的**所见即所得（WYSIWYG）**中文 Markdown 写作与发布台。
 
-> A lightweight, offline-first WYSIWYG Markdown editor — Electron + Vditor.
-> No telemetry, no account. 安装版启动时会向 GitHub 发起一次更新检查
-> （可在「关于 → 自动检查更新」关闭；下载更新前会先询问）。
+> **Tauri 2 (Rust) + TipTap / ProseMirror** 全新架构重写 —— 安装包仅 **3.35 MB**，无账号、零遥测、离线优先，内置免外部依赖的 Word / 无页眉页脚 PDF 导出与多平台一键发布。
 
-![Blue Editor](docs/screenshot.png)
+---
 
-> 截图示例文档：[docs/demo.md](docs/demo.md)
+## 新老版本核心提升（v1.0 vs v0.5.6）
 
-## 功能
+`v1.0` 从桌面外壳、编辑内核到产品工作流全部重写，一目了然看真实差距：
 
-- **干净排版**：默认无工具栏、无块级标记（H1/</>/ToC 全部隐藏），
-  视图菜单可唤回工具栏
-- **排版模式**编辑（所见即所得，类 Word），另有**源码模式**（Markdown 符号可见、即时渲染）
-- **数学公式、图表**（KaTeX / mermaid / echarts / markmap / graphviz / abc 乐谱等，
-  全部本地渲染，plantuml 等外发服务已被 CSP 拦掉）
-- **左侧栏**
-  - 文件树：就地展开、懒加载，当前文件高亮，右键新建/重命名/移回收站，
-    拖拽移动（md 的 `.assets` 图片目录自动随迁）
-  - 大纲：h1-h6 缩进树，点击跳转，**拖拽可整节重排文档**
-  - 目录外部变更自动刷新
-- **查找替换**（Ctrl+F）：匹配计数、上下跳转；查找期间自动收起侧栏，
-  保证搜索范围只在正文
-- **多窗口**：每个文档一个窗口（Ctrl+Shift+N），命令行再开文件进新窗
-- **自动草稿**：1.5s 防抖，按文档路径存档，启动时逐窗恢复；
-  关窗未保存给三选一（保存并关闭 / 不保存 / 取消）
-- **外部修改检测**：文件被外部改动——干净文档自动重载，
-  有未保存修改时横幅提示
-- **图片**：粘贴落 `<文档名>.assets/`
-- **导出**：PDF / HTML（公式图表完整渲染 + 样式全内联的单文件）/ PNG（全文长图）
-- **Pandoc**（装了 ≥1.16 自动解锁）：导入 docx/epub/latex/org/rst 等，
-  导出 docx/odt/epub/latex/rst
-- **中文排版修正**（Ctrl+Shift+T）：中英文间自动加空格、CJK 相邻半角标点
-  转全角、英文术语大小写纠错（github→GitHub）；代码块/数学/链接地址不受影响，
-  误改可经「编辑 → 撤销排版修正」一键还原
-- **复制为公众号格式**：一键生成样式全内联的 HTML 进剪贴板（三套主题），
-  外链自动转文末参考资料、代码块保留缩进；本地图片转占位提示
-- **版本历史**：每次保存自动留快照（含保存前的版本，最多 100 份 / 90 天），
-  「文件 → 版本历史…」可逐行对比差异、一键恢复；历史只存在本机，
-  重命名和移动文件时跟随
-- **打印**（Ctrl+P）、四套界面皮肤（视图 → 主题）：
-  宣墨（衬线/朱砂）、石墨、硬蓝（黑框/克莱因蓝）、北欧
-- **在线更新**（仅安装版）：启动静默检查，新版后台增量下载，
-  完成后提示重启安装；「关于 → 检查更新…」可手动触发
+![Blue Editor v1.0 vs v0.5.6 实测性能与体积对比](docs/benchmark-compare.svg)
 
-## 运行 / 构建
+![Blue Editor 架构与核心体验跃迁对比](docs/capability-upgrade.svg)
 
-```bash
+<details>
+<summary>展开查看完整 15 项参数明细表</summary>
+
+| 对比维度 | 老版本 v0.5.x（`Electron + Vditor`） | 新版本 v1.0（`Tauri 2 + ProseMirror`） | 提升 / 变化说明 |
+| --- | --- | --- | --- |
+| **桌面架构** | Electron 44（捆绑完整 Chromium + Node.js） | Tauri 2（Rust 后端 + 系统原生 WebView2） | 不再重复打包浏览器内核 |
+| **Windows 安装包体积** | ~111 MB | **3.35 MB** | 缩小 **约 33 倍**，秒级下载安装 |
+| **免安装主程序** | 需携带整套解压目录（~250 MB+） | 单文件 `blue-editor.exe` **6.60 MB** | 拷走单个 exe 即可直接运行 |
+| **编辑器内核** | Vditor 4（GopherJS 版 `lute` + 整棵 DOM 重建） | TipTap 2 / ProseMirror（增量虚拟文档树 + 局部事务更新） | 彻底告别大文档卡顿与模式重建掉状态 |
+| **大文档性能（175 KB 实测）** | 载入约 5000 ms 级，输入偶发掉帧 | 载入 **~283–435 ms**、单键延迟 **~4.0 ms**、序列化 **~1.6 ms** | 响应速度提升一个数量级以上 |
+| **多文档与视图** | 多窗口（每文档一个独立 Electron 进程） | **单窗多标签页 + 左右分屏对照**（实时源码 / 纯净预览） | 内存成倍下降，长文对照更顺手 |
+| **快捷交互** | 传统顶部菜单为主 | **`/` 斜杠插入块 + `Ctrl+K` 万能命令面板 + 表格悬浮条 + 选区浮条** | 键盘流写作，双手无需离开主键盘区 |
+| **中文排版修正** | 全文替换，需经「编辑 → 撤销排版修正」还原 | 基于 ProseMirror 单事务修正，**原生 `Ctrl+Z` 一步整批撤回** | 排版体验丝滑、不破坏原有撤销历史 |
+| **沉浸写作体验** | 基础编辑区 | **专注模式**（只高亮当前段）+ **打字机模式**（当前行始终屏幕居中） | 长文写作不低头盯底边、专注度拉满 |
+| **图片处理** | 粘贴原图落 `.assets/` | **粘贴自动 WebP 压缩落盘 + 右下角拖拽实时调宽** | 体积更省，排版尺寸所见即所得 |
+| **发布与分享** | 仅支持公众号富文本复制 | **一稿多发**（公众号含外链脚注 / 知乎 / 掘金）+ **2× 高清金句分享卡片**（4 种风格） | 写完即直出小红书 / 朋友圈 / 公众号 |
+| **文档导出依赖** | 导出 Word 依赖外部安装 Pandoc；PDF 走 Electron 打印 | **零依赖直出 Word (`.docx`)** + **WebView2 原生离屏静默导出无页眉页脚 A4 PDF** + 单文件 HTML | 无需安装 WPS / Microsoft Word / Pandoc |
+| **工作区检索** | 仅页内查找 | **Rust 原生全文件夹毫秒级全文搜索**（`Ctrl+Shift+F`）+ 文件树 + 大纲 | 跨几十篇笔记瞬间定位行号跳转 |
+| **在线更新机制** | 仅安装版走 `electron-updater` | **双保险通道**：Tauri 官方签名自动更新优先，失效无缝降级至 GitHub Releases 手动下载与发布页兜底 | 网络/签名/绿色版任意环境都能顺畅升级 |
+| **上手引导与图标** | 传统菜单探索 + 简易文档图标 | **顶部 `?` / `F1` 交互式速查指南**（22 张卡片 + 关键词秒搜 +「试一下」直达）+ 全新**靛墨双切面羽锋**高精图标 | 新用户 30 秒摸清全部核心能力 |
+
+</details>
+
+### 诚实的边界取舍：什么时候还用老版本？
+
+- **选 `v1.0`（绝大多数写作场景推荐）**：日常中文 Markdown 写作、技术博客/公众号/知乎/小红书多平台分发、长文档编辑、无依赖导出 Word 与纯净 PDF、追求秒开低内存与现代交互体验。
+- **暂留老版 `v0.5.6` 的特定场景**：如果你重度依赖 Vditor 内置的 **Mermaid / ECharts / Markmap / Graphviz / ABC 乐谱** 图表渲染，或者需要通过 **Pandoc 导入/导出 EPUB / LaTeX / Org / RST** 等学术格式，老版 `v0.5.6` 仍完整保留这些能力（`v1.0` 优先保证核心写作极速与 3 MB 极致轻量化，后续按需以懒加载扩展方式补齐）。
+
+---
+
+## v1.0 核心能力一览
+
+- **真·所见即所得与专业剪贴板**：输入即排版；代码块右上角一键复制纯代码，选区支持 `Ctrl+Alt+C` 复制精确 Markdown 源码。
+- **高效编辑套件**：空行敲 `/` 唤出斜杠块菜单（标题 / 表格 / 代码块 / KaTeX 公式 / Callout 提示框等）；点进表格浮出增删行列操作条；选中文字浮出格式与金句卡片工具条。
+- **一稿多发与免依赖导出**：
+  - 一键复制适配 **微信公众号**（全内联样式 + 外链转文末脚注）、**知乎专栏**、**掘金 / CSDN**；
+  - 2× 高清 **金句分享卡片**（宣墨 / 北欧 / 石墨 / 硬蓝 4 套风格，可直接复制图片或保存 PNG）；
+  - 纯原生生成 **Word (`.docx`)**、**单文件 HTML**（内嵌本地图片）以及 **离屏静默无页眉页脚 A4 PDF**（自动白底排版、内联 KaTeX 字体与本地图片、不弹系统打印框）。
+- **四套灵魂皮肤**：北欧（留白靛蓝）、宣墨（宣纸朱砂）、石墨（深邃哑光暗色）、硬蓝（瑞士包豪斯），全弹窗与进度条自适应跟随。
+- **版本时光机与自动草稿**：每次保存自动留档（最多 100 份 / 90 天），支持红绿逐行 Diff 对比与一键恢复（恢复后可 `Ctrl+Z`）；异常退出自动保留草稿。
+- **双保险在线更新**：启动 3 秒后后台纯静默检查（零弹窗打扰，可在更新弹窗内开关），发现新版仅点亮底部版本号徽章并轻提示；点击底部版本号或 `Ctrl+K` 随时核验，自动更新不可用时自动切换至应用内下载安装包 / 打开 GitHub 发布页。
+
+---
+
+## 常用快捷键速查
+
+| 快捷键 | 功能说明 |
+| --- | --- |
+| `/` | 在空行唤出斜杠插入块菜单 |
+| `Ctrl+K` | 打开万能命令面板（搜命令 / 文件 / 皮肤） |
+| `F1` | 打开功能说明与快捷键速查弹窗 |
+| `Ctrl+Shift+C` | 打开一稿多发与导出工作台 |
+| `Ctrl+Shift+T` | 中文排版一键修正（支持 `Ctrl+Z` 整批撤回） |
+| `Ctrl+Alt+C` | 复制当前选区为精确 Markdown 源码 |
+| `Ctrl+/` | 切换所见即所得 ↔ Markdown 源码视图 |
+| `Ctrl+\` | 开启 / 关闭左右分屏对照 |
+| `Ctrl+Shift+F` | 打开全文件夹毫秒级全文搜索 |
+| `Ctrl+F` | 页内查找与替换 |
+| `Ctrl+B` | 编辑区内加粗文字；编辑区外切换左侧栏 |
+| `Ctrl+N` / `Ctrl+W` | 新建标签页 / 关闭当前标签页 |
+| `Ctrl+O` / `Ctrl+S` / `Ctrl+Shift+S` | 打开文件 / 保存 / 另存为 |
+
+---
+
+## 本地开发与构建
+
+### 环境要求
+- Node.js 20+
+- Rust 工具链（项目已通过 `src-tauri/rust-toolchain.toml` 锁定 Windows MSVC 工具链 `stable-x86_64-pc-windows-msvc`，需安装 Visual Studio C++ 生成工具）
+- Windows 10/11 系统自带 Microsoft Edge WebView2 Runtime
+
+### 常用命令
+
+```powershell
+# 安装前端依赖
 npm install
-npm start                 # 开发模式
-npx electron . file.md    # 打开指定文件
-npm run dist              # 打包 → dist/（NSIS 安装包 + 绿色版，.md 关联随安装注册）
+
+# 纯前端开发预览（带本地降级存储，方便调试 UI）
+npm run dev
+
+# 启动 Tauri 2 桌面端开发模式
+npx.cmd tauri dev
+
+# 前端类型检查与生产构建
+npm run build
+
+# 运行 Rust 单元测试（SemVer 比较、下载域名白名单校验等）
+Set-Location src-tauri; cargo test
+
+# 本地打包 Windows 绿色版 exe 与 NSIS 安装包（无需签名私钥）
+npx.cmd tauri build
+
+# 正式发版签名构建（生成安装包和 .sig，更新清单另行生成）
+npm run tauri:release
 ```
 
-## 安全设计
+打包输出位置：
+- 免安装绿色主程序：`src-tauri/target/release/blue-editor.exe`
+- Windows NSIS 安装包：`src-tauri/target/release/bundle/nsis/Blue Editor_1.0.0_x64-setup.exe`
 
-- `nodeIntegration:false` + `contextIsolation:true` + `sandbox:true`
-- 文件类 IPC 按窗口做路径准入：写/删/移只允许发生在已打开的目录内；
-  文本读取限 md 扩展名，base64 读取限图片扩展名
-- preload 按通道白名单暴露 IPC，没有通用 invoke
-- 页面跳转 / 新窗口全部拦截：http(s) 链接一律交给系统浏览器
-- CSP：`object-src 'none'; frame-src 'none'`——编辑器内不会加载任何
-  远程对象（含 Vditor 默认会外发的 plantuml 渲染）
+正式发布与自动更新签名配置步骤请参见 [RELEASE_UPDATER.md](RELEASE_UPDATER.md)。
 
-## 数据位置
+---
 
-`%APPDATA%/Blue Editor/`：`conf/conf.user.json`（设置）、`drafts/`（按文档的草稿）。
+## 安全设计与数据目录
 
-## 已知边界
-
-- Windows 优先验证；macOS / Linux 未测
-- 模式切换走 destroy+重建，撤销栈不保留
-- "全部替换"是源文本级替换（代码块内也会命中）
-- 文档里的远程图片打开时会联网加载（CSP `img-src` 放开）；
-  需要严格离线可自行收紧该指令
-- 第三方许可证原文见应用内「关于 → 开源许可」（`resources/licenses/`）
-
-## 开发备忘（踩过的坑）
-
-1. **顶层标识符撞名**：渲染层顶层 `const`/`let` 与全局声明冲突即整脚本不执行
-   → 整个 renderer.js 包 IIFE。
-2. **`id="vditor"` 与 `window.vditor`**：named access 会解析成 DOM 元素
-   → 调试句柄统一走 `window.__ed`。
-3. **编辑器初始化是异步的**：`new Vditor` 返回 ≠ 就绪；所有写内容操作
-   必须在 `after` 回调之后（渲染层有 `bootReady` + `editorReady` 双门闩）。
-4. **截图纳入冒烟**：程序化断言（DOM 存在、getValue 正确）会漏纯视觉 bug——
-   Vditor 4.x 样式表是 `dist/index.css`（3.x 叫 `index.min.css`），文件名
-   404 时 DOM 一切正常却毫无样式。
-5. `ELECTRON_RUN_AS_NODE=1` 会把 electron（含打包后的 exe）退化成纯 node，
-   会把文件参数当 JS 执行 → 开发机有这个变量的话启动前先 `env -u` 掉。
+- **最小权限与严格 CSP**：仅开放必要的 Tauri 2 `core` / `dialog` / `opener` / `updater` / `process` 能力；禁用 `object-src` 与 `frame-src`；外部链接统一交由系统默认浏览器打开。
+- **安装下载安全校验**：手动兜底下载严格校验 `https://` 与 GitHub 官方域名白名单（拒绝 `userinfo` 与反斜杠歧义），文件名防路径穿越，先写 `.part` 临时文件再原子落盘，避免中断留下损坏文件。
+- **完全本地数据**：无云端同步、无埋点遥测；配置、草稿与版本快照均存于本机 `%APPDATA%\blue.editor.v1\`（含 `settings.json`、`drafts/`、`history/`）。
 
 ## License
 
-MIT © betterblue —— 第三方组件清单见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+MIT © betterblue

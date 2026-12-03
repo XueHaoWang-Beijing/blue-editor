@@ -1,0 +1,373 @@
+<!doctype html>
+<html lang="zh-CN" data-skin="nordic">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light dark">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%231e315c'/%3E%3Cstop offset='1' stop-color='%23080d1a'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect x='2' y='2' width='60' height='60' rx='15' fill='url(%23g)'/%3E%3Cpath d='M48 14 C47 28 40 40 29 46 C24 49 20 50 16 50 L48 14 Z' fill='%23c4daff'/%3E%3Cpath d='M48 14 C36 15 26 23 21 35 C18 40 17 45 16 50 L48 14 Z' fill='%23ffffff'/%3E%3Cpath d='M17 49 L37 27' stroke='%232e58f5' stroke-width='2.6' stroke-linecap='round'/%3E%3C/svg%3E">
+  <title>Blue Editor</title>
+</head>
+<body>
+  <div id="shell">
+    <!-- 顶部极简标题/标签栏 -->
+    <header id="topbar">
+      <div class="topbar-left">
+        <button id="btn-sidebar" class="icon-btn" title="切换侧栏 (Ctrl+B)" aria-label="切换侧栏">☰</button>
+        <div id="tabbar" role="tablist" aria-label="打开的文档"></div>
+        <button id="btn-new-tab" class="icon-btn" title="新建标签页 (Ctrl+N)" aria-label="新建标签页">＋</button>
+      </div>
+      <div class="topbar-right">
+        <button id="btn-cmd" class="pill-btn" title="万能命令面板 (Ctrl+K)">命令面板 <kbd>Ctrl K</kbd></button>
+        <button id="btn-split" class="icon-btn" title="左右分屏对照 (Ctrl+\)" aria-label="左右分屏">◫</button>
+        <button id="btn-source" class="icon-btn" title="切换源码视图 (Ctrl+/)" aria-label="源码视图">&lt;/&gt;</button>
+        <button id="btn-publish" class="primary-btn" title="一稿多发与导出 (Ctrl+Shift+C)">发布 / 导出</button>
+        <button id="btn-help" class="icon-btn" title="功能说明与快捷键速查 (F1)" aria-label="功能说明">?</button>
+      </div>
+    </header>
+
+    <!-- 主工作区 -->
+    <div id="workspace">
+      <!-- 左侧栏：文件树 / 大纲 / 全文件夹搜索 -->
+      <aside id="sidebar">
+        <div class="sidebar-tabs" role="tablist">
+          <button class="stab active" data-pane="files" role="tab" aria-selected="true">文件</button>
+          <button class="stab" data-pane="outline" role="tab" aria-selected="false">大纲</button>
+          <button class="stab" data-pane="search" role="tab" aria-selected="false">全搜</button>
+        </div>
+
+        <section id="pane-files" class="spane">
+          <div class="pane-head">
+            <span id="workspace-dir" title="">未打开文件夹</span>
+            <div class="pane-actions">
+              <button id="btn-open-file" class="mini-btn" title="打开文件 (Ctrl+O)">打开</button>
+              <button id="btn-open-folder" class="mini-btn" title="打开文件夹">目录</button>
+              <button id="btn-new-file" class="mini-btn" title="在当前目录新建 md">新建</button>
+            </div>
+          </div>
+          <ul id="file-tree" class="tree-list"></ul>
+        </section>
+
+        <section id="pane-outline" class="spane hidden">
+          <ul id="outline-list" class="outline-list"></ul>
+        </section>
+
+        <section id="pane-search" class="spane hidden">
+          <div class="search-box">
+            <input id="ws-search-input" type="search" placeholder="全文件夹毫秒搜索… (Enter)">
+            <div id="ws-search-meta" class="search-meta">输入关键词检索整个目录</div>
+          </div>
+          <ul id="ws-search-results" class="search-list"></ul>
+        </section>
+      </aside>
+
+      <!-- 中央编辑区 + 可选分屏 -->
+      <main id="editor-stage">
+        <!-- 非模态页内查找替换条 -->
+        <div id="findbar" class="hidden" role="region" aria-label="页内查找与替换">
+          <input id="find-input" type="search" placeholder="查找…">
+          <span id="find-count">0/0</span>
+          <button id="find-prev" title="上一个">↑</button>
+          <button id="find-next" title="下一个">↓</button>
+          <input id="replace-input" type="text" placeholder="替换为…">
+          <button id="replace-one">替换</button>
+          <button id="replace-all">全部</button>
+          <button id="find-close" title="关闭 (Esc)">×</button>
+        </div>
+
+        <div id="panes">
+          <div id="primary-pane" class="editor-pane">
+            <div id="wysiwyg-scroll" class="editor-scroll">
+              <div id="editor-mount" class="editor-canvas"></div>
+            </div>
+            <textarea id="source-editor" class="source-editor hidden" spellcheck="false" aria-label="Markdown 源码编辑区"></textarea>
+          </div>
+
+          <div id="split-pane" class="editor-pane split-pane hidden">
+            <div class="split-head">
+              <select id="split-mode" aria-label="分屏内容">
+                <option value="source">实时 Markdown 源码</option>
+                <option value="preview">纯净阅读对照</option>
+              </select>
+              <button id="btn-close-split" class="mini-btn" title="关闭分屏">×</button>
+            </div>
+            <textarea id="split-source" class="source-editor" spellcheck="false" aria-label="分屏源码"></textarea>
+            <div id="split-preview" class="split-preview hidden"></div>
+          </div>
+        </div>
+
+        <!-- 浮动交互层：斜杠菜单、表格悬浮条、选中文字 AI/格式浮条 -->
+        <div id="slash-menu" class="floating-menu hidden" role="listbox" aria-label="插入块命令"></div>
+        <div id="table-bar" class="floating-bar hidden" role="toolbar" aria-label="表格操作"></div>
+        <div id="bubble-bar" class="floating-bar hidden" role="toolbar" aria-label="文本快捷操作"></div>
+      </main>
+    </div>
+
+    <!-- 底部极简写作状态栏 -->
+    <footer id="statusbar">
+      <div class="status-left">
+        <span id="stat-words">0 字</span>
+        <span class="sep">·</span>
+        <span id="stat-read">预计阅读 1 分钟</span>
+        <span class="sep">·</span>
+        <span id="stat-perf" title="文档加载与渲染耗时">就绪</span>
+      </div>
+      <div class="status-right">
+        <button id="btn-cn-fix" class="status-btn" title="中文排版管家：一键修正中英文空格与标点，支持 Ctrl+Z 整批撤回 (Ctrl+Shift+T)">中文排版</button>
+        <button id="btn-focus" class="status-btn" title="专注模式：只高亮正在写的段落，其余柔化淡出，减少干扰">专注</button>
+        <button id="btn-typewriter" class="status-btn" title="打字机模式：打字时光标所在行始终固定在屏幕中央，写长文不用低头盯底边">打字机</button>
+        <button id="btn-history" class="status-btn" title="版本时光机：每次保存自动留档，红绿 Diff 对比并可一键恢复">时光机</button>
+        <!-- 暂隐藏 AI 副驾入口，后续优化后再开放
+        <button id="btn-ai-settings" class="status-btn" title="可选 AI 写作副驾设置（默认离线关闭）">AI 副驾</button>
+        -->
+        <button id="btn-version" class="status-btn version-badge" title="当前版本 · 点击检查在线更新">v1.0.0</button>
+        <select id="skin-select" class="status-select" aria-label="界面皮肤" title="切换界面皮肤：北欧 / 宣墨 / 石墨 / 硬蓝">
+          <option value="nordic">北欧</option>
+          <option value="zen">宣墨</option>
+          <option value="graphite">石墨</option>
+          <option value="swiss">硬蓝</option>
+        </select>
+      </div>
+    </footer>
+  </div>
+
+  <!-- 原生 <dialog>：Ctrl+K 万能命令面板 -->
+  <dialog id="cmd-dialog" closedby="any" aria-label="万能命令面板">
+    <div class="cmd-wrap">
+      <input id="cmd-input" type="search" placeholder="输入命令、文件名、标题或皮肤名称…" autocomplete="off" autofocus>
+      <ul id="cmd-list" class="cmd-list" role="listbox"></ul>
+      <div class="cmd-foot">
+        <span>↑↓ 选择 · Enter 执行 · Esc 关闭</span>
+        <button type="button" class="mini-btn" data-close-dialog="cmd-dialog">关闭</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- 原生 <dialog>：一稿多发 & 导出工作台 -->
+  <dialog id="publish-dialog" closedby="any" aria-labelledby="pub-title">
+    <div class="modal-box modal-lg">
+      <div class="modal-head">
+        <h1 id="pub-title">一稿多发与导出</h1>
+        <button type="button" class="icon-btn" data-close-dialog="publish-dialog" aria-label="关闭">×</button>
+      </div>
+      <div class="pub-tabs" role="tablist">
+        <button class="ptab active" data-pub="wechat">公众号 / 知乎 / 掘金</button>
+        <button class="ptab" data-pub="card">小红书 / 朋友圈金句卡片</button>
+        <button class="ptab" data-pub="export">导出 Word / PDF / HTML</button>
+      </div>
+
+      <!-- Tab 1：多平台富文本一键复制 -->
+      <div id="pub-pane-wechat" class="pub-pane">
+        <div class="pub-controls">
+          <label>目标平台
+            <select id="pub-platform">
+              <option value="wechat">微信公众号（全内联样式 + 外链转脚注）</option>
+              <option value="zhihu">知乎专栏（干净语义 HTML + 代码保真）</option>
+              <option value="juejin">掘金 / CSDN（科技风格）</option>
+            </select>
+          </label>
+          <label>排版主题
+            <select id="pub-theme">
+              <option value="blue">极简蓝调</option>
+              <option value="simple">素雅黑灰</option>
+              <option value="tech">极客青墨</option>
+            </select>
+          </label>
+          <button id="btn-pub-copy" class="primary-btn">一键复制正文</button>
+        </div>
+        <div id="pub-preview" class="pub-preview"></div>
+      </div>
+
+      <!-- Tab 2：金句分享卡片生成器 -->
+      <div id="pub-pane-card" class="pub-pane hidden">
+        <div class="card-studio">
+          <div class="card-controls">
+            <label>卡片文案（默认取选中文字或首段）
+              <textarea id="card-text" rows="5" placeholder="输入或粘贴一段想分享的金句…"></textarea>
+            </label>
+            <label>标题 / 署名
+              <input id="card-author" type="text" placeholder="例如：《Blue Editor 写作手记》">
+            </label>
+            <label>卡片风格
+              <select id="card-skin">
+                <option value="zen">宣墨 · 宣纸朱砂</option>
+                <option value="nordic">北欧 · 留白靛蓝</option>
+                <option value="graphite">石墨 · 深邃哑光</option>
+                <option value="swiss">硬蓝 · 瑞士包豪斯</option>
+              </select>
+            </label>
+            <div class="card-btns">
+              <button id="btn-card-copy" class="primary-btn">复制高清卡片图</button>
+              <button id="btn-card-save" class="secondary-btn">保存 PNG</button>
+            </div>
+          </div>
+          <div class="card-stage">
+            <canvas id="card-canvas" width="900" height="1200"></canvas>
+          </div>
+        </div>
+      </div>
+
+      <!-- Tab 3：免 Pandoc 导出 -->
+      <div id="pub-pane-export" class="pub-pane hidden">
+        <div class="export-grid">
+          <div class="export-item">
+            <h2>Word 文档 (.docx)</h2>
+            <p>内置纯原生生成器，无需安装 Pandoc，直接保留标题层级、列表、代码块、引用与表格。</p>
+            <button id="btn-export-docx" class="primary-btn">导出 Word (.docx)</button>
+          </div>
+          <div class="export-item">
+            <h2>单文件网页 (.html)</h2>
+            <p>内联排版样式与本地图片，发给任何人双击浏览器即可完美阅读。</p>
+            <button id="btn-export-html" class="secondary-btn">导出单文件 HTML</button>
+          </div>
+          <div class="export-item">
+            <h2>导出 PDF (.pdf)</h2>
+            <p>内置离屏引擎静默直出，无需 WPS / Word / Pandoc，无页眉页脚，自动白底 A4 优雅分页。</p>
+            <button id="btn-export-pdf" class="primary-btn">导出无页眉页脚 PDF</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- 原生 <dialog>：版本时光机 -->
+  <dialog id="history-dialog" closedby="any" aria-labelledby="hist-title">
+    <div class="modal-box modal-lg">
+      <div class="modal-head">
+        <h1 id="hist-title">版本时光机</h1>
+        <button type="button" class="icon-btn" data-close-dialog="history-dialog" aria-label="关闭">×</button>
+      </div>
+      <div class="hist-body">
+        <div id="hist-list" class="hist-list"></div>
+        <div id="hist-diff" class="hist-diff"></div>
+      </div>
+      <div class="modal-foot">
+        <button id="btn-hist-clear" class="secondary-btn">清空历史</button>
+        <button id="btn-hist-restore" class="primary-btn">恢复此版本（可 Ctrl+Z）</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- 原生 <dialog>：AI 写作副驾设置与红绿 Diff 审阅 -->
+  <dialog id="ai-dialog" closedby="any" aria-labelledby="ai-title">
+    <div class="modal-box modal-md">
+      <div class="modal-head">
+        <h1 id="ai-title">AI 写作副驾（可选 · 默认离线）</h1>
+        <button type="button" class="icon-btn" data-close-dialog="ai-dialog" aria-label="关闭">×</button>
+      </div>
+      <div id="ai-config-view" class="ai-view">
+        <p class="muted-tip">不绑账号、零遥测。仅当你配置并主动点击润色/翻译时，才向你填写的地址发送选中片段。支持本地 Ollama（如 <code>http://127.0.0.1:11434/v1</code>）或任意 OpenAI 兼容接口。</p>
+        <label class="field">接口地址 (Base URL)
+          <input id="ai-endpoint" type="url" placeholder="http://127.0.0.1:11434/v1">
+        </label>
+        <label class="field">API Key（本地 Ollama 可留空）
+          <input id="ai-key" type="password" placeholder="sk-...（仅存本机配置文件）">
+        </label>
+        <label class="field">模型名称
+          <input id="ai-model" type="text" placeholder="qwen2.5:7b / gpt-4o-mini / deepseek-chat">
+        </label>
+        <div class="modal-foot">
+          <button id="btn-ai-save" class="primary-btn">保存配置</button>
+        </div>
+      </div>
+
+      <div id="ai-diff-view" class="ai-view hidden">
+        <div class="ai-actions-row">
+          <select id="ai-task" aria-label="AI 写作动作">
+            <option value="polish">润色表达（更通顺专业）</option>
+            <option value="concise">精简压缩（去掉废话）</option>
+            <option value="titles">生成 5 个爆款标题</option>
+            <option value="en">翻译为地道英文</option>
+            <option value="zh">翻译为自然中文</option>
+          </select>
+          <button id="btn-ai-run" class="primary-btn">开始生成</button>
+          <button id="btn-ai-to-cfg" class="mini-btn">修改接口</button>
+        </div>
+        <div id="ai-status" class="muted-tip"></div>
+        <div id="ai-diff-box" class="hist-diff"></div>
+        <div class="modal-foot">
+          <button type="button" class="secondary-btn" data-close-dialog="ai-dialog">放弃</button>
+          <button id="btn-ai-accept" class="primary-btn" disabled>接受改动（支持 Ctrl+Z）</button>
+        </div>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- 原生 <dialog>：在线更新（双保险通道 + 实时下载进度） -->
+  <dialog id="update-dialog" closedby="any" aria-labelledby="upd-title">
+    <div class="modal-box modal-md upd-box">
+      <div class="modal-head">
+        <h1 id="upd-title">检查在线更新</h1>
+        <button type="button" class="icon-btn" data-close-dialog="update-dialog" aria-label="关闭">×</button>
+      </div>
+      <div class="upd-body">
+        <div class="upd-versions">
+          <div class="upd-ver-item"><span class="upd-ver-label">当前版本</span><span id="upd-current" class="upd-ver-val">—</span></div>
+          <span class="upd-ver-arrow">→</span>
+          <div class="upd-ver-item"><span class="upd-ver-label">最新版本</span><span id="upd-latest" class="upd-ver-val">—</span></div>
+          <span id="upd-channel" class="upd-channel hidden">自动更新</span>
+        </div>
+        <div id="upd-reason" class="upd-reason hidden"></div>
+        <div id="upd-notes" class="upd-notes"></div>
+        <div id="upd-progress" class="upd-progress hidden">
+          <div class="prog-track"><div class="prog-fill" id="upd-prog-fill"></div></div>
+          <div class="upd-prog-meta"><span id="upd-prog-text">准备中…</span><span id="upd-prog-pct">0%</span></div>
+        </div>
+        <label class="upd-auto-row"><input id="upd-auto-check" type="checkbox" checked> 启动时自动检查更新</label>
+      </div>
+      <div class="modal-foot upd-foot">
+        <button id="upd-skip" type="button" class="secondary-btn hidden">跳过此版本</button>
+        <button id="upd-later" type="button" class="secondary-btn" data-close-dialog="update-dialog">稍后</button>
+        <button id="upd-site" type="button" class="secondary-btn hidden">前往 GitHub 发布页</button>
+        <button id="upd-manual" type="button" class="secondary-btn hidden">改用手动更新</button>
+        <button id="upd-recheck" type="button" class="secondary-btn hidden">重新检查</button>
+        <button id="upd-primary" type="button" class="primary-btn hidden">立即更新</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- 原生 <dialog>：简易使用说明 / 快捷键速查（跟随 4 套皮肤） -->
+  <dialog id="help-dialog" closedby="any" aria-labelledby="help-title">
+    <div class="modal-box modal-lg help-box">
+      <div class="modal-head">
+        <h1 id="help-title">功能说明与快捷键速查</h1>
+        <button type="button" class="icon-btn" data-close-dialog="help-dialog" aria-label="关闭">×</button>
+      </div>
+      <div class="help-toolbar">
+        <input id="help-filter" type="search" placeholder="输入关键词秒查：打字机 / PDF / 更新 / 专注…" autocomplete="off">
+        <div class="help-tabs" role="tablist">
+          <button class="htab active" data-help="write" role="tab">写作与编辑</button>
+          <button class="htab" data-help="focus" role="tab">专注与排版</button>
+          <button class="htab" data-help="publish" role="tab">发布与导出</button>
+          <button class="htab" data-help="efficiency" role="tab">效率与更新</button>
+        </div>
+      </div>
+      <div class="help-body">
+        <div id="help-pane-write" class="help-pane"></div>
+        <div id="help-pane-focus" class="help-pane hidden"></div>
+        <div id="help-pane-publish" class="help-pane hidden"></div>
+        <div id="help-pane-efficiency" class="help-pane hidden"></div>
+        <div id="help-empty" class="empty-tip hidden">没有匹配的说明，换个关键词试试</div>
+      </div>
+      <div class="modal-foot help-foot">
+        <span class="muted-tip">每项右侧可点「试一下 / 打开」直达功能 · F1 随时唤起</span>
+        <button type="button" class="mini-btn" data-close-dialog="help-dialog">关闭</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- 原生 <dialog>：导出进度框（跟随 4 套皮肤） -->
+  <dialog id="progress-dialog" closedby="none" aria-labelledby="prog-title">
+    <div class="modal-box progress-box">
+      <div class="prog-title" id="prog-title">正在导出 PDF</div>
+      <div class="prog-text" id="prog-text">正在准备排版…</div>
+      <div class="prog-track"><div class="prog-fill" id="prog-fill"></div></div>
+      <div class="prog-pct" id="prog-pct">0%</div>
+    </div>
+  </dialog>
+
+  <!-- 轻提示 Toast -->
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>
