@@ -18,7 +18,7 @@ import {
   MathBlock,
   MathInline,
   ResizableImage,
-  TyporaClipboard,
+  SmartClipboard,
 } from './extensions';
 import { SlashMenuController } from './slash';
 import { BubbleToolbarController, TableToolbarController } from './table-bar';
@@ -169,7 +169,7 @@ export function createBlueEditor(opts: EditorHostOptions) {
       MathInline,
       MathBlock,
       Callout,
-      TyporaClipboard,
+      SmartClipboard,
     ],
     editorProps: {
       handleKeyDown(_view, event) {

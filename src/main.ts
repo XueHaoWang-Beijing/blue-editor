@@ -49,7 +49,7 @@ const WELCOME_MD = `# 欢迎使用 Blue Editor v1.0
 ## 为什么你会离不开它
 
 - **真·所见即所得内核**：大文档毫秒级打开，打字跟手零卡顿
-- **Typora 级专业剪贴板**：代码块一键复制纯代码，选区复制绝不乱套反引号
+- **专业多格式剪贴板**：代码块一键复制纯代码，选区复制绝不乱套反引号
 - **一稿多发直出**：公众号 / 知乎 / 掘金一键复制、小红书金句卡片、免依赖直出 Word 与无页眉页脚 PDF
 - **中文隐形管家**：\`Ctrl+Shift+T\` 一键修正中英文空格与标点，且原生支持 \`Ctrl+Z\` 撤回
 
@@ -183,6 +183,81 @@ function setTypewriterMode(on: boolean): void {
   typewriterMode = on;
   $('btn-typewriter').classList.toggle('active', on);
   void bridge.settingsSet({ typewriterMode: on });
+}
+
+// ---------- 编辑区字号缩放（Ctrl+滚轮 / Ctrl+=/-/0，仅缩放文档内容不动外壳） ----------
+const DEFAULT_EDITOR_FONT_SIZE = 15.5;
+const MIN_EDITOR_FONT_SIZE = 11;
+const MAX_EDITOR_FONT_SIZE = 32;
+const EDITOR_FONT_STEP = 1;
+const WHEEL_ZOOM_THRESHOLD = 36;
+
+let editorFontSize = DEFAULT_EDITOR_FONT_SIZE;
+let fontSizeSaveTimer: number | null = null;
+let wheelZoomAccum = 0;
+
+function clampEditorFontSize(size: number): number {
+  const safe = Number.isFinite(size) ? size : DEFAULT_EDITOR_FONT_SIZE;
+  const clamped = Math.min(MAX_EDITOR_FONT_SIZE, Math.max(MIN_EDITOR_FONT_SIZE, safe));
+  return Math.round(clamped * 10) / 10;
+}
+
+function formatFontSizeLabel(size: number): string {
+  return Number.isInteger(size) ? String(size) : size.toFixed(1);
+}
+
+function flushEditorFontSizeSave(): void {
+  if (fontSizeSaveTimer !== null) {
+    window.clearTimeout(fontSizeSaveTimer);
+    fontSizeSaveTimer = null;
+    void bridge.settingsSet({ editorFontSize });
+  }
+}
+
+function applyEditorFontSize(
+  size: number,
+  opts: { persist?: boolean; toast?: boolean; isReset?: boolean } = {}
+): void {
+  const { persist = true, toast = true, isReset = false } = opts;
+  const next = clampEditorFontSize(size);
+  const changed = next !== editorFontSize;
+  editorFontSize = next;
+  document.documentElement.style.setProperty('--editor-font-size', `${next}px`);
+  settings.editorFontSize = next;
+
+  if (persist && changed) {
+    if (fontSizeSaveTimer !== null) window.clearTimeout(fontSizeSaveTimer);
+    fontSizeSaveTimer = window.setTimeout(() => {
+      fontSizeSaveTimer = null;
+      void bridge.settingsSet({ editorFontSize: next });
+    }, 300);
+  }
+
+  if (toast) {
+    const label = formatFontSizeLabel(next);
+    if (isReset) {
+      showToast(`正文字号已恢复默认（${label} px）`);
+    } else {
+      const pct = Math.round((next / DEFAULT_EDITOR_FONT_SIZE) * 100);
+      const edge = !changed
+        ? next >= MAX_EDITOR_FONT_SIZE
+          ? ' · 已最大'
+          : next <= MIN_EDITOR_FONT_SIZE
+            ? ' · 已最小'
+            : ''
+        : '';
+      showToast(`正文字号：${label} px（${pct}%${edge}）`);
+    }
+  }
+}
+
+function stepEditorFontSize(deltaSteps: number): void {
+  if (!deltaSteps) return;
+  applyEditorFontSize(editorFontSize + deltaSteps * EDITOR_FONT_STEP);
+}
+
+function resetEditorFontSize(): void {
+  applyEditorFontSize(DEFAULT_EDITOR_FONT_SIZE, { persist: true, toast: true, isReset: true });
 }
 
 function toggleSidebar(force?: boolean): void {
@@ -708,6 +783,9 @@ function collectCommands(): CmdEntry[] {
     { title: '切换源码视图', sub: '所见即所得 ↔ 纯净源码', kbd: 'Ctrl+/', run: () => toggleSourceMode() },
     { title: '切换专注模式', sub: '高亮当前段落，其余柔化淡出', run: () => setFocusMode(!focusMode) },
     { title: '切换打字机模式', sub: '当前输入行保持屏幕居中', run: () => setTypewriterMode(!typewriterMode) },
+    { title: '放大正文字号', sub: '也可按住 Ctrl 向上滚动鼠标滚轮', kbd: 'Ctrl++', run: () => stepEditorFontSize(1) },
+    { title: '缩小正文字号', sub: '也可按住 Ctrl 向下滚动鼠标滚轮', kbd: 'Ctrl+-', run: () => stepEditorFontSize(-1) },
+    { title: '重置正文字号为默认', sub: '恢复默认 15.5 px 阅读字号', kbd: 'Ctrl+0', run: () => resetEditorFontSize() },
     { title: '检查在线更新', sub: '点击底部版本号也可随时检查', run: () => void openUpdateDialog(true) },
     { title: '使用说明与快捷键速查 (F1)', sub: '4 类核心功能大白话说明，关键词秒查', kbd: 'F1', run: () => openHelpDialog() },
     { title: '复制选区为 Markdown', sub: '输出选区的精确 Markdown 源码', kbd: 'Ctrl+Alt+C', run: () => void copySelectionAsMarkdown() },
@@ -757,7 +835,7 @@ function renderCmdList(query: string): void {
   const q = query.trim().toLowerCase();
   cmdFiltered = q
     ? all.filter((c) => c.title.toLowerCase().includes(q) || c.sub.toLowerCase().includes(q))
-    : all.slice(0, 24);
+    : all.slice(0, 28);
   cmdSel = Math.min(cmdSel, Math.max(0, cmdFiltered.length - 1));
 
   const ul = $('cmd-list');
@@ -1308,6 +1386,7 @@ const HELP_GROUPS: Record<'write' | 'focus' | 'publish' | 'efficiency', HelpCard
   focus: [
     { icon: '◎', name: '专注模式', desc: '只高亮你正在写的那一段，其余内容柔化淡出，减少视觉干扰，长文写作更专心。', try: () => { $<HTMLDialogElement>('help-dialog').close(); setFocusMode(!focusMode); }, tryLabel: '试一下' },
     { icon: '⌨', name: '打字机模式', desc: '打字时光标所在行始终保持在屏幕中央，写长文不用低头盯着屏幕最底边。', try: () => { $<HTMLDialogElement>('help-dialog').close(); setTypewriterMode(!typewriterMode); }, tryLabel: '试一下' },
+    { icon: 'Aa', name: '自由缩放字号', desc: '按住 Ctrl 滚动鼠标滚轮，或按 Ctrl++ / Ctrl+- 实时调节阅读字号，Ctrl+0 一键恢复默认。', kbd: 'Ctrl+滚轮', try: () => { $<HTMLDialogElement>('help-dialog').close(); stepEditorFontSize(1); }, tryLabel: '放大试试' },
     { icon: '文', name: '中文排版管家', desc: '一键自动修正中英文空格与标点（如「中文English」→「中文 English」），支持 Ctrl+Z 整批撤回。', kbd: 'Ctrl+Shift+T', try: () => { $<HTMLDialogElement>('help-dialog').close(); runCnTypography(); }, tryLabel: '试一下' },
     { icon: '☰', name: '侧栏 / 大纲', desc: '左侧文件树浏览本地笔记，大纲页按标题快速跳转到文档任意位置。', kbd: 'Ctrl+B', try: () => { $<HTMLDialogElement>('help-dialog').close(); toggleSidebar(); }, tryLabel: '打开' },
   ],
@@ -1683,12 +1762,59 @@ function bindEvents(): void {
     showToast('已应用 AI 建议（可按 Ctrl+Z 撤销）');
   });
 
+  // Ctrl/Cmd + 鼠标滚轮调节文档显示字号（拦截 WebView2 默认整页缩放）
+  window.addEventListener(
+    'wheel',
+    (e: WheelEvent) => {
+      if (!(e.ctrlKey || e.metaKey)) return;
+      e.preventDefault();
+      // 模态弹窗打开时只拦默认页面缩放，避免误改正文大小
+      if (document.querySelector('dialog[open]')) {
+        wheelZoomAccum = 0;
+        return;
+      }
+      let dy = e.deltaY;
+      if (e.deltaMode === WheelEvent.DOM_DELTA_LINE) dy *= 16;
+      else if (e.deltaMode === WheelEvent.DOM_DELTA_PAGE) dy *= 100;
+      if (!dy) return;
+
+      // 普通鼠标滚轮单格（通常 |dy| >= 40）直接稳步进 1px；触控板小增量累加到阈值再步进
+      if (Math.abs(dy) >= 40) {
+        wheelZoomAccum = 0;
+        stepEditorFontSize(dy < 0 ? 1 : -1);
+      } else {
+        if ((wheelZoomAccum > 0 && dy < 0) || (wheelZoomAccum < 0 && dy > 0)) {
+          wheelZoomAccum = 0;
+        }
+        wheelZoomAccum += dy;
+        if (Math.abs(wheelZoomAccum) >= WHEEL_ZOOM_THRESHOLD) {
+          const dir = wheelZoomAccum < 0 ? 1 : -1;
+          wheelZoomAccum = 0;
+          stepEditorFontSize(dir);
+        }
+      }
+    },
+    { passive: false }
+  );
+
+  // 关闭窗口前立即刷盘防抖中的字号设置
+  window.addEventListener('beforeunload', flushEditorFontSizeSave);
+
   // 全局快捷键
   window.addEventListener('keydown', (e) => {
     const mod = e.ctrlKey || e.metaKey;
     if (e.key === 'F1') {
       e.preventDefault();
       openHelpDialog();
+    } else if (mod && !e.altKey && (e.key === '=' || e.key === '+' || e.code === 'NumpadAdd')) {
+      e.preventDefault();
+      if (!document.querySelector('dialog[open]')) stepEditorFontSize(1);
+    } else if (mod && !e.altKey && (e.key === '-' || e.key === '_' || e.code === 'NumpadSubtract')) {
+      e.preventDefault();
+      if (!document.querySelector('dialog[open]')) stepEditorFontSize(-1);
+    } else if (mod && !e.shiftKey && !e.altKey && (e.key === '0' || e.code === 'Numpad0')) {
+      e.preventDefault();
+      if (!document.querySelector('dialog[open]')) resetEditorFontSize();
     } else if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') {
       e.preventDefault();
       openCmdPalette();
@@ -1753,6 +1879,9 @@ async function bootstrap(): Promise<void> {
   if (settings.sidebar === false) toggleSidebar(false);
   if (settings.focusMode) setFocusMode(true);
   if (settings.typewriterMode) setTypewriterMode(true);
+  if (typeof settings.editorFontSize === 'number') {
+    applyEditorFontSize(settings.editorFontSize, { persist: false, toast: false });
+  }
 
   const startupFiles = await bridge.getStartupFiles();
   if (startupFiles.length) {

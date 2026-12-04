@@ -1,4 +1,4 @@
-// 定制 ProseMirror / TipTap 扩展：KaTeX 行内/块级公式、Callout 提示框、增强代码块、可拖拽缩放图片、Typora 级剪贴板
+// 定制 ProseMirror / TipTap 扩展：KaTeX 行内/块级公式、Callout 提示框、增强代码块、可拖拽缩放图片、专业多格式剪贴板
 
 import { Extension, Node, mergeAttributes, nodeInputRule } from '@tiptap/core';
 import CodeBlockLowlight from '@tiptap/extension-code-block-lowlight';
@@ -404,17 +404,17 @@ export const ResizableImage = Image.extend<ImageOptions & { getDocPath?: () => s
 });
 
 /**
- * Typora 级多格式剪贴板插件：
+ * 专业多格式剪贴板插件：
  * - 代码块内 / 行内代码内：只输出干净纯文本（text/html 置空，绝不包反引号）
  * - 正文 / 富文本选区：text/plain 输出无 Markdown 符号的干净纯文本，text/html 输出语义 HTML
  */
-export const TyporaClipboard = Extension.create({
-  name: 'typoraClipboard',
+export const SmartClipboard = Extension.create({
+  name: 'smartClipboard',
 
   addProseMirrorPlugins() {
     return [
       new Plugin({
-        key: new PluginKey('typoraClipboard'),
+        key: new PluginKey('smartClipboard'),
         props: {
           handleDOMEvents: {
             copy(view, event) {

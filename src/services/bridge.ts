@@ -49,6 +49,8 @@ export interface AppSettings {
   sidebar?: boolean;
   focusMode?: boolean;
   typewriterMode?: boolean;
+  /** 编辑区正文字号（px，默认 15.5，支持 Ctrl+滚轮调节） */
+  editorFontSize?: number;
   /** 启动后是否自动静默检查在线更新，默认 true */
   autoCheckUpdate?: boolean;
   /** 用户选择跳过的版本号，启动时不再打扰 */

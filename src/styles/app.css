@@ -463,7 +463,7 @@ html, body {
   background: var(--ui-bg);
   color: var(--ui-text);
   font-family: var(--font-mono);
-  font-size: 13.5px;
+  font-size: calc(var(--editor-font-size, 15.5px) * 0.87);
   line-height: 1.75;
 }
 
@@ -471,14 +471,29 @@ html, body {
   flex: 1;
   overflow-y: auto;
   padding: 28px 32px;
+  font-size: var(--editor-font-size, 15.5px);
   line-height: 1.8;
+}
+
+.split-preview pre {
+  font-family: var(--font-mono);
+  font-size: calc(var(--editor-font-size, 15.5px) * 0.87);
+  line-height: 1.65;
+}
+
+.split-preview code {
+  font-size: 0.88em;
+}
+
+.split-preview pre code {
+  font-size: inherit;
 }
 
 /* ---------- ProseMirror 所见即所得正文排版 ---------- */
 .ProseMirror {
   outline: none;
   line-height: 1.82;
-  font-size: 15.5px;
+  font-size: var(--editor-font-size, 15.5px);
   color: var(--ui-text);
   word-break: break-word;
 }
@@ -626,7 +641,7 @@ html, body {
   padding: 13px 16px;
   overflow-x: auto;
   font-family: var(--font-mono);
-  font-size: 13.5px;
+  font-size: calc(var(--editor-font-size, 15.5px) * 0.87);
   line-height: 1.65;
 }
 
@@ -654,7 +669,7 @@ html, body {
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 12px;
+  font-size: 0.78em;
   font-weight: 700;
   color: var(--ui-text2);
   margin-bottom: 4px;
@@ -1743,6 +1758,9 @@ dialog::backdrop {
 
 /* 打印 / 导出 PDF */
 @media print {
+  :root {
+    --editor-font-size: 15.5px !important;
+  }
   #topbar, #sidebar, #statusbar, #findbar, #split-pane, .floating-menu, .floating-bar, .code-block-head, .toast {
     display: none !important;
   }
