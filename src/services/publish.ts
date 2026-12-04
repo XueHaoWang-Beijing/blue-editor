@@ -542,7 +542,16 @@ export async function buildStandaloneHtml(
   pre { background: #f6f8fb; border: 1px solid #e5e9f0; border-radius: 8px; padding: 14px 16px; overflow-x: auto; font-family: Consolas, Menlo, monospace; font-size: 13.5px; }
   code { background: #f3f5fa; padding: 2px 5px; border-radius: 4px; font-family: Consolas, Menlo, monospace; font-size: 0.9em; }
   pre code { background: transparent; padding: 0; }
-  blockquote { border-left: 4px solid #3b5bf5; background: #f8f9fc; margin: 14px 0; padding: 10px 14px; color: #535862; }
+  /* 普通引用：书刊式灰线 + 透明底，与编辑器一致 */
+  blockquote { border-left: 2.5px solid #d4dbe4; background: transparent; margin: 14px 0; padding: 0.45em 1.05em; color: #535862; }
+  /* Callout：与编辑器一致的细框柔底 + 圆点标签 */
+  .callout-box { --callout-tone: #4a6485; margin: 14px 0; padding: 12px 16px; border: 1px solid color-mix(in srgb, var(--callout-tone) 20%, #e8ecf1); border-radius: 8px; background: color-mix(in srgb, var(--callout-tone) 5%, #f7f8fa); }
+  .callout-box[data-kind="note"] { --callout-tone: #4a6485; }
+  .callout-box[data-kind="tip"] { --callout-tone: #3c7361; }
+  .callout-box[data-kind="warning"] { --callout-tone: #9c6c2d; }
+  .callout-box[data-kind="important"] { --callout-tone: #74568c; }
+  .callout-head { display: flex; align-items: center; gap: 6px; font-size: 0.8em; font-weight: 600; letter-spacing: 0.04em; color: color-mix(in srgb, var(--callout-tone) 78%, #181d27); margin-bottom: 6px; }
+  .callout-head::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--callout-tone); opacity: 0.85; flex-shrink: 0; }
   table { border-collapse: collapse; width: 100%; margin: 16px 0; }
   th, td { border: 1px solid #dce2ec; padding: 8px 12px; text-align: left; }
   th { background: #f6f8fb; }
@@ -689,13 +698,17 @@ export async function buildPrintHtml(
   .code-block-wrap { margin: 0.9em 0; border: 1px solid #e2e8f0; border-radius: 6px; background: #f8fafc; overflow: hidden; break-inside: avoid; page-break-inside: avoid; }
   pre { margin: 0; padding: 12px 14px; font-family: "JetBrains Mono", Consolas, Menlo, monospace; font-size: 12.5px; line-height: 1.62; white-space: pre-wrap; word-break: break-word; background: #f8fafc; }
   pre code { background: transparent; padding: 0; font-size: inherit; }
-  blockquote { margin: 0.9em 0; padding: 0.6em 1em; border-left: 3.5px solid #3b5bf5; background: #f8faff; color: #475569; border-radius: 0 6px 6px 0; break-inside: avoid; }
+  /* 普通引用：书刊式灰线 + 透明底，与编辑器一致 */
+  blockquote { margin: 0.9em 0; padding: 0.45em 1.05em; border-left: 2.5px solid #d4dbe4; background: transparent; color: #535862; border-radius: 0; break-inside: avoid; }
   blockquote p { margin: 0.2em 0; }
-  .callout-box { margin: 0.9em 0; padding: 10px 14px; border: 1px solid #e2e8f0; border-left: 4px solid #3b5bf5; border-radius: 6px; background: #f8fafc; break-inside: avoid; }
-  .callout-box[data-kind="tip"] { border-left-color: #16a34a; }
-  .callout-box[data-kind="warning"] { border-left-color: #d97706; }
-  .callout-box[data-kind="important"] { border-left-color: #9333ea; }
-  .callout-head { font-size: 11.5px; font-weight: 700; color: #475569; margin-bottom: 4px; }
+  /* Callout：四边等宽细框 + 低饱和柔底 + 柔和圆点标签，与编辑器审美统一 */
+  .callout-box { --callout-tone: #4a6485; margin: 0.9em 0; padding: 12px 16px; border: 1px solid color-mix(in srgb, var(--callout-tone) 20%, #e8ecf1); border-radius: 6px; background: color-mix(in srgb, var(--callout-tone) 5%, #f7f8fa); break-inside: avoid; }
+  .callout-box[data-kind="note"] { --callout-tone: #4a6485; }
+  .callout-box[data-kind="tip"] { --callout-tone: #3c7361; }
+  .callout-box[data-kind="warning"] { --callout-tone: #9c6c2d; }
+  .callout-box[data-kind="important"] { --callout-tone: #74568c; }
+  .callout-head { display: flex; align-items: center; gap: 6px; font-size: 0.8em; font-weight: 600; letter-spacing: 0.04em; color: color-mix(in srgb, var(--callout-tone) 78%, #181d27); margin-bottom: 6px; }
+  .callout-head::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--callout-tone); opacity: 0.85; flex-shrink: 0; }
   table { border-collapse: collapse; width: 100%; margin: 1em 0; font-size: 13.5px; break-inside: avoid; page-break-inside: avoid; }
   th, td { border: 1px solid #d4dbe4; padding: 7px 10px; text-align: left; vertical-align: top; }
   th { background: #f3f6fb; font-weight: 600; }

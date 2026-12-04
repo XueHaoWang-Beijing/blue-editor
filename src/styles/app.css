@@ -445,11 +445,19 @@ html, body {
 .editor-scroll {
   flex: 1;
   overflow-y: auto;
-  padding: 36px 40px 48vh;
+  /* 水平内边距随视口宽度伸缩：宽屏保留舒展留白，窄屏/分屏时收紧以让出版心 */
+  padding: 36px clamp(20px, 3vw, 44px) 48vh;
 }
 
 .editor-canvas {
-  max-width: 780px;
+  width: 100%;
+  /* 版心随字号自适应：默认 15.5px 精确锁定 780px，保持原有排版零变化；
+     缩小字号时由 max() 兜底不缩成细条；放大时每 1px 字号撑开 68px 版心，
+     让正文与内容块自然向两侧空白区域舒展。
+     示例：20px→1086px、24px→1358px、28px→1630px、32px→1902px；
+     width:100% 保证小屏自动受限于容器，绝不产生横向滚动条。
+     刻意不加 transition，避免与瞬时变化的 font-size 产生慢半拍撕裂感。 */
+  max-width: max(780px, calc(780px + (var(--editor-font-size, 15.5px) - 15.5px) * 68));
   margin: 0 auto;
 }
 
@@ -529,13 +537,14 @@ html, body {
   border-radius: 4px;
 }
 
+/* 普通引用：书刊式灰线 + 透明底，与 Callout 卡片明确区分，页面更轻盈 */
 .ProseMirror blockquote {
   margin: 0.9em 0;
-  padding: 0.65em 1.1em;
-  border-left: 3.5px solid var(--ui-accent);
-  background: var(--ui-quote-bg);
+  padding: 0.45em 1.05em;
+  border-left: 2.5px solid var(--ui-border2);
+  background: transparent;
   color: var(--ui-text2);
-  border-radius: 0 var(--ui-radius) var(--ui-radius) 0;
+  border-radius: 0;
 }
 
 .ProseMirror blockquote p {
@@ -651,29 +660,50 @@ html, body {
   font-size: inherit;
 }
 
-/* Callout 精美提示框 */
+/* Callout 提示框：四边等宽细框 + 低饱和柔底，柔和圆点标签，去除模板味 */
 .callout-box {
+  /* 默认 note：由 --callout-tone 统一驱动边框、底色与标签色 */
+  --callout-tone: var(--ui-accent);
   margin: 1em 0;
-  padding: 10px 14px;
+  padding: 12px 16px;
   border-radius: var(--ui-radius);
-  border: 1px solid var(--ui-border);
-  border-left: 4px solid var(--ui-accent);
-  background: var(--ui-quote-bg);
+  border: 1px solid color-mix(in srgb, var(--callout-tone) 20%, var(--ui-border));
+  background: color-mix(in srgb, var(--callout-tone) 5%, var(--ui-panel));
 }
 
-.callout-box[data-kind="tip"] { border-left-color: #16a34a; }
-.callout-box[data-kind="warning"] { border-left-color: #d97706; }
-.callout-box[data-kind="important"] { border-left-color: #9333ea; }
+/* 四种语义色：低饱和莫兰迪/石板色（浅色皮肤温润雅致） */
+.callout-box[data-kind="note"] { --callout-tone: #4a6485; }
+.callout-box[data-kind="tip"] { --callout-tone: #3c7361; }
+.callout-box[data-kind="warning"] { --callout-tone: #9c6c2d; }
+.callout-box[data-kind="important"] { --callout-tone: #74568c; }
+
+/* 石墨深色皮肤：同步提供柔和提亮色值，保证字色清晰、背景不刺眼 */
+html[data-skin="graphite"] .callout-box[data-kind="note"] { --callout-tone: #7fa3d1; }
+html[data-skin="graphite"] .callout-box[data-kind="tip"] { --callout-tone: #6fb39c; }
+html[data-skin="graphite"] .callout-box[data-kind="warning"] { --callout-tone: #d6a35e; }
+html[data-skin="graphite"] .callout-box[data-kind="important"] { --callout-tone: #b090c9; }
 
 .callout-head {
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 0.78em;
-  font-weight: 700;
-  color: var(--ui-text2);
-  margin-bottom: 4px;
+  font-size: 0.8em;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: color-mix(in srgb, var(--callout-tone) 78%, var(--ui-text));
+  margin-bottom: 6px;
   user-select: none;
+}
+
+/* 标签前的小圆点：与语义色同色，克制点睛 */
+.callout-head::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--callout-tone);
+  opacity: 0.85;
+  flex-shrink: 0;
 }
 
 /* 数学公式（KaTeX 所见即所得） */

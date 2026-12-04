@@ -160,11 +160,12 @@ export const MathBlock = Node.create({
   },
 });
 
+/* Callout 标签：纯中文，克制优雅 */
 const CALLOUT_LABELS: Record<string, string> = {
-  note: '说明 NOTE',
-  tip: '技巧 TIP',
-  warning: '注意 WARNING',
-  important: '重点 IMPORTANT',
+  note: '说明',
+  tip: '提示',
+  warning: '注意',
+  important: '重点',
 };
 const CALLOUT_ORDER = ['note', 'tip', 'warning', 'important'];
 
