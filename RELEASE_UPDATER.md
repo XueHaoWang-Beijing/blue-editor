@@ -71,3 +71,39 @@ $url = "https://github.com/betterblueblue/blue-editor/releases/download/v$versio
 
 - 私钥保存在本机用户目录或 CI Secrets，**不要**提交到 Git、不要写入日志或代码。
 - 后续发版要使用与仓库中更新公钥匹配的私钥，否则已安装的 Tauri 版本无法通过自动更新验签。
+
+## 六、GitHub Actions 云端多平台构建（推荐）
+
+`.github/workflows/release.yml` 会在 GitHub 免费 Runner 上构建三个平台：
+
+| 平台 | Runner | Target | 产物 |
+| --- | --- | --- | --- |
+| macOS Apple Silicon | `macos-latest` | `aarch64-apple-darwin` | `Blue-Editor_<ver>_aarch64.dmg` |
+| macOS Intel | `macos-latest` | `x86_64-apple-darwin` | `Blue-Editor_<ver>_x64.dmg` |
+| Windows x64 | `windows-latest` | `x86_64-pc-windows-msvc` | `Blue-Editor_<ver>_x64-setup.exe` + `Blue-Editor-<ver>-portable.exe` |
+
+### 触发方式
+
+1. **手动试跑**：仓库 Actions 页面选择「云端多平台构建」→「Run workflow」。只构建并上传 Actions Artifacts，不创建 Release，缺 Secret 也能跑通；
+2. **正式发版**：推送 `v*` 标签（如 `git tag v1.0.3 && git push origin v1.0.3`），自动构建全部平台并发布 Release。
+
+### 签名 Secrets（可选，但自动更新必须）
+
+在仓库 Settings → Secrets and variables → Actions 添加：
+
+- `TAURI_SIGNING_PRIVATE_KEY`：私钥内容（`tauri signer generate` 生成的 `.key` 文本）；
+- `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`：生成密钥时设置的密码，无密码留空。
+
+配置后 Workflow 自动设置 `createUpdaterArtifacts: true`，生成各平台 `.sig` 与 macOS `.app.tar.gz`，并在汇总 Job 中生成包含 `windows-x86_64`、`windows-x86_64-nsis`、`darwin-aarch64`、`darwin-x86_64` 的统一 `latest.json`。
+
+未配置 Secret 时自动降级为无签名构建，只产出 `.dmg` / `.exe` 并上传 Artifacts，不会让 Workflow 失败。
+
+### macOS 首次打开
+
+无苹果开发者签名时，用户首次打开需执行：
+
+```bash
+xattr -cr "/Applications/Blue Editor.app"
+```
+
+随后正常双击即可。若后续购买开发者证书，可在 Workflow 中补充 `APPLE_CERTIFICATE`、`APPLE_SIGNING_IDENTITY` 等签名与公证凭据。

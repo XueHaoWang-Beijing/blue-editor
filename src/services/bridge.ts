@@ -66,6 +66,10 @@ export interface AppSettings {
 export const isTauri = (): boolean =>
   typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 
+/** 当前是否为 macOS（菜单快捷键、打印导出等交互需要区分平台） */
+export const isMac = (): boolean =>
+  typeof navigator !== 'undefined' && /mac/i.test(navigator.platform || navigator.userAgent);
+
 export function toAssetUrl(localPath: string): string {
   if (!isTauri()) return localPath;
   try {
@@ -75,12 +79,21 @@ export function toAssetUrl(localPath: string): string {
   }
 }
 
+/**
+ * 解析 file:// URL：
+ * - file:///C:/a/b.png  → C:/a/b.png（Windows 盘符）
+ * - file:///Users/a/b.png → /Users/a/b.png（POSIX 必须保留前导斜杠）
+ */
+function fileUrlToPath(src: string): string {
+  const raw = decodeURIComponent(src.replace(/^file:\/\//i, ''));
+  return /^\/[A-Za-z]:[\\/]/.test(raw) ? raw.slice(1) : raw;
+}
+
 export function resolveImageDisplaySrc(src: string, docPath: string | null): string {
   if (!src) return '';
   if (/^(https?:|data:|blob:|asset:)/i.test(src)) return src;
   if (/^file:\/\//i.test(src)) {
-    const clean = decodeURIComponent(src.replace(/^file:\/+/i, ''));
-    return toAssetUrl(clean);
+    return toAssetUrl(fileUrlToPath(src));
   }
   if (!docPath || !isTauri()) return src;
   const dir = docPath.replace(/[\\/][^\\/]+$/, '');
@@ -91,11 +104,12 @@ export function resolveImageDisplaySrc(src: string, docPath: string | null): str
 export function resolveLocalFilePath(src: string, docPath: string | null): string | null {
   if (!src || /^(https?:|data:|blob:)/i.test(src)) return null;
   if (/^file:\/\//i.test(src)) {
-    return decodeURIComponent(src.replace(/^file:\/+/i, ''));
+    return fileUrlToPath(src);
   }
   if (!docPath) return null;
   const dir = docPath.replace(/[\\/][^\\/]+$/, '');
-  return `${dir}/${src}`.replace(/\//g, '\\');
+  // POSIX 文档路径用 / 拼接，Windows 盘符路径用 \ 拼接
+  return docPath.startsWith('/') ? `${dir}/${src}` : `${dir}\\${src.replace(/\//g, '\\')}`;
 }
 
 export const bridge = {
@@ -261,9 +275,15 @@ export const bridge = {
     return listen<{ percent: number; text: string }>('export:progress', (ev) => cb(ev.payload));
   },
 
+  /** 监听 macOS Finder 双击传入的文件路径（热运行期直接开新标签） */
+  async onOpenFiles(cb: (paths: string[]) => void): Promise<() => void> {
+    if (!isTauri()) return () => {};
+    return listen<string[]>('app:open-files', (ev) => cb(ev.payload));
+  },
+
   /** 当前应用版本（来自 Rust Cargo.toml） */
   async getAppVersion(): Promise<string> {
-    if (!isTauri()) return '1.0.1';
+    if (!isTauri()) return '1.0.3';
     return invoke<string>('get_app_version');
   },
 

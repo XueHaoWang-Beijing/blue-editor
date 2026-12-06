@@ -53,6 +53,9 @@
         "displayLanguageSelector": false
       }
     },
+    "macOS": {
+      "minimumSystemVersion": "11.0"
+    },
     "fileAssociations": [
       {
         "ext": ["md", "markdown", "mdown"],

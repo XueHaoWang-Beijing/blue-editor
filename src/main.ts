@@ -6,7 +6,7 @@ import './styles/app.css';
 
 import DiffMatchPatch from 'diff-match-patch';
 import { createBlueEditor } from './editor/createEditor';
-import { bridge, type AppSettings, type DirEntryItem } from './services/bridge';
+import { bridge, isMac, type AppSettings, type DirEntryItem } from './services/bridge';
 import { editorJsonToMarkdown, markdownToCleanHtml } from './services/markdown';
 import {
   buildPlatformHtml,
@@ -937,6 +937,13 @@ function hideExportProgress(): void {
 async function handleExportPdf(): Promise<void> {
   const pubDlg = $<HTMLDialogElement>('publish-dialog');
   if (pubDlg.open) pubDlg.close();
+
+  // macOS 无 Windows 专属的离屏 WebView2 打印能力，改走系统打印面板另存 PDF
+  if (isMac()) {
+    showToast('请在打印窗口左下角选择「PDF → 存储为 PDF」（建议取消页眉页脚）');
+    window.setTimeout(() => window.print(), 80);
+    return;
+  }
 
   const tab = getActiveTab();
   const defName = tab.title.replace(/\.[^.]+$/, '') + '.pdf';
@@ -1874,6 +1881,15 @@ function bindEvents(): void {
 // ---------- 启动引导 ----------
 async function bootstrap(): Promise<void> {
   bindEvents();
+
+  // macOS 上用系统习惯的 ⌘K 展示命令面板快捷键
+  if (isMac()) {
+    const btn = $('btn-cmd');
+    const kbd = btn.querySelector('kbd');
+    if (kbd) kbd.textContent = '⌘ K';
+    btn.title = '万能命令面板 (⌘K)';
+  }
+
   settings = await bridge.settingsGet();
   applySkin(settings.skin || 'nordic');
   if (settings.sidebar === false) toggleSidebar(false);
@@ -1882,6 +1898,13 @@ async function bootstrap(): Promise<void> {
   if (typeof settings.editorFontSize === 'number') {
     applyEditorFontSize(settings.editorFontSize, { persist: false, toast: false });
   }
+
+  // 先注册 Finder 热打开监听，再拉取冷启动队列，彻底消除冷热切换竞态窗口
+  await bridge.onOpenFiles(async (paths) => {
+    for (const p of paths) {
+      await openFileByPath(p);
+    }
+  });
 
   const startupFiles = await bridge.getStartupFiles();
   if (startupFiles.length) {

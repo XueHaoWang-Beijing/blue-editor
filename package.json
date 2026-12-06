@@ -9,6 +9,7 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "tauri": "tauri",
+    "tauri:build:macos": "tauri build --config src-tauri/tauri.macos.conf.json",
     "tauri:release": "tauri build --config src-tauri/tauri.release.conf.json"
   },
   "dependencies": {

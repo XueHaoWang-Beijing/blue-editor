@@ -109,13 +109,36 @@ npx.cmd tauri build
 
 # 正式发版签名构建（生成安装包和 .sig，更新清单另行生成）
 npm run tauri:release
+
+# macOS 本地打包（dmg + app，需在 macOS 上执行）
+npm run tauri:build:macos
 ```
 
 打包输出位置：
 - 免安装绿色主程序：`src-tauri/target/release/blue-editor.exe`
 - Windows NSIS 安装包：`src-tauri/target/release/bundle/nsis/Blue Editor_1.0.0_x64-setup.exe`
+- macOS 安装包：`src-tauri/target/<target>/release/bundle/dmg/*.dmg`
 
 正式发布与自动更新签名配置步骤请参见 [RELEASE_UPDATER.md](RELEASE_UPDATER.md)。
+
+## macOS 安装说明
+
+当前未购买苹果开发者签名，首次打开会提示「已损坏」或「无法验证开发者」，属正常现象：
+
+```bash
+xattr -cr "/Applications/Blue Editor.app"
+```
+
+执行后正常双击即可打开。Apple Silicon 与 Intel 分别下载对应 `.dmg`（aarch64 / x64）。
+
+## GitHub Actions 云端自动构建
+
+`.github/workflows/release.yml` 提供免费多平台云端构建（macOS Apple Silicon、macOS Intel、Windows x64）：
+
+- 在 GitHub 仓库 Actions 页面手动点击「Run workflow」，只构建并上传 Actions Artifacts，不会创建 Release，适合首次验证；
+- 推送 `v1.0.3` 这类 `v*` 标签时自动构建全部平台并发布 Release，同时汇总生成 `latest.json`。
+
+如需开启自动更新签名，在仓库 Settings → Secrets and variables → Actions 中配置 `TAURI_SIGNING_PRIVATE_KEY` 与 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`；未配置时 Workflow 会自动以无签名模式完成构建，不会失败。
 
 ---
 

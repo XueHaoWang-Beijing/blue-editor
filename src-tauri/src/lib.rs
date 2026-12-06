@@ -154,6 +154,16 @@ struct GithubReleaseInfo {
     asset_size: Option<u64>,
 }
 
+/// macOS 冷启动时 Finder 双击传入、但前端尚未就绪的文件路径暂存区
+#[derive(Default)]
+struct OpenedFilesInner {
+    pending: Vec<String>,
+    ready: bool,
+}
+
+#[derive(Default)]
+struct OpenedFilesState(std::sync::Mutex<OpenedFilesInner>);
+
 // ---------- 解码辅助 ----------
 
 fn decode_bytes(buf: &[u8]) -> (String, &'static str) {
@@ -364,26 +374,37 @@ fn save_history_snapshot(app: &tauri::AppHandle, doc_path: &str, content: &str) 
 
 // ---------- Tauri Commands ----------
 
+/// 把命令行 / Finder 事件传入的参数规整为真实存在的 Markdown 文件路径
+fn canonical_md_file(arg: &str) -> Option<String> {
+    let p = PathBuf::from(arg);
+    if p.is_file() && has_ext(&p, MD_EXTS) {
+        fs::canonicalize(&p)
+            .ok()
+            .map(|c| {
+                let s = c.to_string_lossy().to_string();
+                s.strip_prefix(r"\\?\").unwrap_or(&s).to_string()
+            })
+            .or_else(|| Some(arg.to_string()))
+    } else {
+        None
+    }
+}
+
 #[tauri::command]
-fn get_startup_files() -> Vec<String> {
-    std::env::args()
+fn get_startup_files(state: tauri::State<'_, OpenedFilesState>) -> Vec<String> {
+    let mut files: Vec<String> = std::env::args()
         .skip(1)
         .filter(|a| !a.starts_with('-'))
-        .filter_map(|a| {
-            let p = PathBuf::from(&a);
-            if p.is_file() && has_ext(&p, MD_EXTS) {
-                fs::canonicalize(&p)
-                    .ok()
-                    .map(|c| {
-                        let s = c.to_string_lossy().to_string();
-                        s.strip_prefix(r"\\?\").unwrap_or(&s).to_string()
-                    })
-                    .or(Some(a))
-            } else {
-                None
-            }
-        })
-        .collect()
+        .filter_map(|a| canonical_md_file(&a))
+        .collect();
+    // Finder 冷启动事件可能早于前端就绪：同一把锁内标记就绪并取出清空，消除竞态与重复打开
+    if let Ok(mut inner) = state.0.lock() {
+        inner.ready = true;
+        files.extend(inner.pending.drain(..).filter_map(|a| canonical_md_file(&a)));
+    }
+    let mut seen = std::collections::HashSet::new();
+    files.retain(|f| seen.insert(f.clone()));
+    files
 }
 
 #[tauri::command]
@@ -1102,10 +1123,105 @@ fn safe_file_name(name: &str) -> String {
         })
         .collect();
     let cleaned = cleaned.trim_matches(|c| c == '.' || c == '_').to_string();
-    if cleaned.is_empty() { "blue-editor-setup.exe".to_string() } else { cleaned }
+    if cleaned.is_empty() {
+        // 兜底文件名按平台区分，避免 macOS 下载到 .exe
+        if cfg!(target_os = "macos") {
+            "blue-editor.dmg".to_string()
+        } else {
+            "blue-editor-setup.exe".to_string()
+        }
+    } else {
+        cleaned
+    }
 }
 
-/// 通过 Rust 原生 ureq 检查 GitHub Releases 最新版本并挑选 Windows x64 安装包
+/// 按当前平台挑选最合适的安装包：(资产名, 下载地址, 字节大小)
+fn pick_release_asset(
+    assets: &[serde_json::Value],
+    target_os: &str,
+    target_arch: &str,
+) -> Option<(String, String, u64)> {
+    let entries: Vec<(String, String, u64)> = assets
+        .iter()
+        .filter_map(|a| {
+            let name = a["name"].as_str()?.to_string();
+            let url = a["browser_download_url"].as_str()?.to_string();
+            if url.is_empty() {
+                return None;
+            }
+            Some((name, url, a["size"].as_u64().unwrap_or(0)))
+        })
+        .collect();
+
+    if target_os == "windows" {
+        // Windows：*setup*.exe > *.exe > *.msi，排除 32 位与 arm64
+        let usable = |n: &str| {
+            let l = n.to_lowercase();
+            !l.contains("x86") && !l.contains("arm64") && !l.contains("aarch64")
+        };
+        let exes: Vec<(String, String, u64)> = entries
+            .iter()
+            .filter(|e| e.0.to_lowercase().ends_with(".exe") && usable(&e.0))
+            .cloned()
+            .collect();
+        if let Some(hit) = exes
+            .iter()
+            .find(|e| e.0.to_lowercase().contains("setup"))
+            .or_else(|| exes.first())
+        {
+            return Some(hit.clone());
+        }
+        let msis: Vec<(String, String, u64)> = entries
+            .iter()
+            .filter(|e| e.0.to_lowercase().ends_with(".msi") && usable(&e.0))
+            .cloned()
+            .collect();
+        return msis.into_iter().next();
+    }
+
+    if target_os == "macos" {
+        // macOS 只挑选 .dmg；arm64 与 x86_64 各按四级优先级兜底
+        let dmgs: Vec<(String, String, u64)> = entries
+            .iter()
+            .filter(|e| e.0.to_lowercase().ends_with(".dmg"))
+            .cloned()
+            .collect();
+        let picked = if target_arch == "aarch64" {
+            dmgs.iter()
+                .find(|e| {
+                    let l = e.0.to_lowercase();
+                    l.contains("aarch64") || l.contains("arm64")
+                })
+                .or_else(|| dmgs.iter().find(|e| e.0.to_lowercase().contains("universal")))
+                .or_else(|| {
+                    dmgs.iter().find(|e| {
+                        let l = e.0.to_lowercase();
+                        !l.contains("x64") && !l.contains("x86_64") && !l.contains("intel")
+                    })
+                })
+                .or_else(|| dmgs.first())
+        } else {
+            dmgs.iter()
+                .find(|e| {
+                    let l = e.0.to_lowercase();
+                    l.contains("x64") || l.contains("x86_64") || l.contains("intel")
+                })
+                .or_else(|| dmgs.iter().find(|e| e.0.to_lowercase().contains("universal")))
+                .or_else(|| {
+                    dmgs.iter().find(|e| {
+                        let l = e.0.to_lowercase();
+                        !l.contains("aarch64") && !l.contains("arm64")
+                    })
+                })
+                .or_else(|| dmgs.first())
+        };
+        return picked.cloned();
+    }
+
+    None
+}
+
+/// 通过 Rust 原生 ureq 检查 GitHub Releases 最新版本并按当前平台挑选安装包
 #[tauri::command]
 fn check_github_release(app: tauri::AppHandle) -> Result<GithubReleaseInfo, String> {
     let current = app.package_info().version.to_string();
@@ -1130,36 +1246,8 @@ fn check_github_release(app: tauri::AppHandle) -> Result<GithubReleaseInfo, Stri
     };
     let has_update = compare_versions(&latest, &current) == Ordering::Greater;
 
-    // 优先匹配 Windows x64 安装包：*setup*.exe > *.exe > *.msi
-    let mut exes: Vec<(&str, &str, u64)> = Vec::new(); // (name, url, size)
-    let mut msis: Vec<(&str, &str, u64)> = Vec::new();
-    if let Some(assets) = data["assets"].as_array() {
-        for a in assets {
-            let name = a["name"].as_str().unwrap_or("");
-            let dl = a["browser_download_url"].as_str().unwrap_or("");
-            if dl.is_empty() || !name.to_lowercase().ends_with(".exe") && !name.to_lowercase().ends_with(".msi") {
-                continue;
-            }
-            let lower = name.to_lowercase();
-            let size = a["size"].as_u64().unwrap_or(0);
-            if lower.ends_with(".exe") {
-                // 排除 32 位与 arm64 安装包，优先 x64
-                if lower.contains("x86") || lower.contains("arm64") || lower.contains("aarch64") {
-                    continue;
-                }
-                exes.push((name, dl, size));
-            } else {
-                if lower.contains("x86") || lower.contains("arm64") || lower.contains("aarch64") {
-                    continue;
-                }
-                msis.push((name, dl, size));
-            }
-        }
-    }
-    let preferred = exes.iter().find(|(n, _, _)| n.to_lowercase().contains("setup"))
-        .or_else(|| exes.first())
-        .or_else(|| msis.first())
-        .copied();
+    let assets = data["assets"].as_array().cloned().unwrap_or_default();
+    let preferred = pick_release_asset(&assets, std::env::consts::OS, std::env::consts::ARCH);
 
     Ok(GithubReleaseInfo {
         current_version: current,
@@ -1169,9 +1257,9 @@ fn check_github_release(app: tauri::AppHandle) -> Result<GithubReleaseInfo, Stri
         release_notes: data["body"].as_str().unwrap_or("").to_string(),
         published_at: data["published_at"].as_str().unwrap_or("").to_string(),
         html_url: data["html_url"].as_str().unwrap_or("https://github.com/betterblueblue/blue-editor/releases").to_string(),
-        download_url: preferred.map(|(_, u, _)| u.to_string()),
-        asset_name: preferred.map(|(n, _, _)| n.to_string()),
-        asset_size: preferred.map(|(_, _, s)| s),
+        download_url: preferred.as_ref().map(|(_, u, _)| u.clone()),
+        asset_name: preferred.as_ref().map(|(n, _, _)| n.clone()),
+        asset_size: preferred.as_ref().map(|(_, _, s)| *s),
     })
 }
 
@@ -1280,11 +1368,56 @@ async fn download_and_launch_installer(
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
+        .manage(OpenedFilesState::default())
+        .setup(|app| {
+            // macOS 原生菜单栏：让输入框的 Cmd+C/V/X/A/Z 与窗口操作走系统标准菜单
+            #[cfg(target_os = "macos")]
+            {
+                use tauri::menu::{MenuBuilder, PredefinedMenuItem, SubmenuBuilder};
+
+                let about =
+                    PredefinedMenuItem::about(app, Some("关于 Blue Editor"), None)?;
+                let app_menu = SubmenuBuilder::new(app, "Blue Editor")
+                    .item(&about)
+                    .separator()
+                    .services()
+                    .separator()
+                    .hide()
+                    .hide_others()
+                    .show_all()
+                    .separator()
+                    .quit()
+                    .build()?;
+                let edit_menu = SubmenuBuilder::new(app, "编辑")
+                    .undo()
+                    .redo()
+                    .separator()
+                    .cut()
+                    .copy()
+                    .paste()
+                    .select_all()
+                    .build()?;
+                let window_menu = SubmenuBuilder::new(app, "窗口")
+                    .minimize()
+                    .maximize()
+                    .separator()
+                    .close_window()
+                    .build()?;
+                let menu = MenuBuilder::new(app)
+                    .items(&[&app_menu, &edit_menu, &window_menu])
+                    .build()?;
+                // 仅 macOS 挂载，Windows 保持无传统菜单栏的极简界面
+                app.set_menu(menu)?;
+            }
+            #[cfg(not(target_os = "macos"))]
+            let _ = app;
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             get_startup_files,
             read_text_file,
@@ -1313,6 +1446,154 @@ pub fn run() {
             check_github_release,
             download_and_launch_installer,
         ])
-        .run(tauri::generate_context!())
+        .build(tauri::generate_context!())
         .expect("启动 Blue Editor 失败");
+
+    app.run(|app_handle, event| {
+        // macOS Finder 双击 .md：冷启动阶段暂存供前端读取，前端就绪后直接事件推送不再堆积
+        #[cfg(target_os = "macos")]
+        if let tauri::RunEvent::Opened { urls } = event {
+            let paths: Vec<String> = urls
+                .iter()
+                .filter_map(|u| u.to_file_path().ok())
+                .map(|p| p.to_string_lossy().to_string())
+                .filter(|p| Path::new(p).is_file() && has_ext(Path::new(p), MD_EXTS))
+                .collect();
+            if !paths.is_empty() {
+                let should_emit = if let Some(state) = app_handle.try_state::<OpenedFilesState>() {
+                    if let Ok(mut inner) = state.0.lock() {
+                        if inner.ready {
+                            true
+                        } else {
+                            inner.pending.extend(paths.iter().cloned());
+                            false
+                        }
+                    } else {
+                        true
+                    }
+                } else {
+                    true
+                };
+                if should_emit {
+                    let _ = app_handle.emit("app:open-files", &paths);
+                }
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = (app_handle, event);
+    });
+}
+
+#[cfg(test)]
+mod release_asset_tests {
+    use super::pick_release_asset;
+    use serde_json::json;
+
+    fn assets(names: &[&str]) -> Vec<serde_json::Value> {
+        names
+            .iter()
+            .map(|n| {
+                json!({
+                    "name": n,
+                    "browser_download_url": format!(
+                        "https://github.com/betterblueblue/blue-editor/releases/download/v1.0.3/{n}"
+                    ),
+                    "size": 1024,
+                })
+            })
+            .collect()
+    }
+
+    #[test]
+    fn windows_prefers_setup_exe() {
+        let list = assets(&[
+            "Blue-Editor_1.0.3_x64.msi",
+            "Blue-Editor_1.0.3_x64.exe",
+            "Blue-Editor_1.0.3_x64-setup.exe",
+        ]);
+        let picked = pick_release_asset(&list, "windows", "x86_64").unwrap();
+        assert_eq!(picked.0, "Blue-Editor_1.0.3_x64-setup.exe");
+        assert_eq!(picked.2, 1024);
+    }
+
+    #[test]
+    fn windows_skips_x86_and_arm64() {
+        let list = assets(&[
+            "Blue-Editor_1.0.3_x86-setup.exe",
+            "Blue-Editor_1.0.3_arm64-setup.exe",
+            "Blue-Editor_1.0.3_x64.msi",
+        ]);
+        assert_eq!(
+            pick_release_asset(&list, "windows", "x86_64").unwrap().0,
+            "Blue-Editor_1.0.3_x64.msi"
+        );
+    }
+
+    #[test]
+    fn macos_arm64_prefers_apple_silicon() {
+        let list = assets(&[
+            "Blue-Editor_1.0.3_x64.dmg",
+            "Blue-Editor_1.0.3_universal.dmg",
+            "Blue-Editor_1.0.3_aarch64.dmg",
+        ]);
+        assert_eq!(
+            pick_release_asset(&list, "macos", "aarch64").unwrap().0,
+            "Blue-Editor_1.0.3_aarch64.dmg"
+        );
+    }
+
+    #[test]
+    fn macos_arm64_falls_back_to_universal() {
+        let list = assets(&[
+            "Blue-Editor_1.0.3_x64.dmg",
+            "Blue-Editor_1.0.3_universal.dmg",
+        ]);
+        assert_eq!(
+            pick_release_asset(&list, "macos", "aarch64").unwrap().0,
+            "Blue-Editor_1.0.3_universal.dmg"
+        );
+    }
+
+    #[test]
+    fn macos_x64_prefers_intel_build() {
+        let list = assets(&[
+            "Blue-Editor_1.0.3_aarch64.dmg",
+            "Blue-Editor_1.0.3_universal.dmg",
+            "Blue-Editor_1.0.3_x64.dmg",
+        ]);
+        assert_eq!(
+            pick_release_asset(&list, "macos", "x86_64").unwrap().0,
+            "Blue-Editor_1.0.3_x64.dmg"
+        );
+    }
+
+    #[test]
+    fn macos_x64_falls_back_to_universal() {
+        let list = assets(&[
+            "Blue-Editor_1.0.3_aarch64.dmg",
+            "Blue-Editor_1.0.3_universal.dmg",
+        ]);
+        assert_eq!(
+            pick_release_asset(&list, "macos", "x86_64").unwrap().0,
+            "Blue-Editor_1.0.3_universal.dmg"
+        );
+    }
+
+    #[test]
+    fn macos_ignores_non_dmg_assets() {
+        let list = assets(&[
+            "Blue-Editor_1.0.3_aarch64.app.tar.gz",
+            "Blue-Editor_1.0.3_aarch64.dmg",
+        ]);
+        assert_eq!(
+            pick_release_asset(&list, "macos", "aarch64").unwrap().0,
+            "Blue-Editor_1.0.3_aarch64.dmg"
+        );
+    }
+
+    #[test]
+    fn unknown_platform_and_empty_assets_return_none() {
+        assert!(pick_release_asset(&[], "linux", "x86_64").is_none());
+        assert!(pick_release_asset(&[], "macos", "aarch64").is_none());
+    }
 }
