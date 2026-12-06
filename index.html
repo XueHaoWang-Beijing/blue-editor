@@ -21,6 +21,7 @@
         <button id="btn-split" class="icon-btn" title="左右分屏对照 (Ctrl+\)" aria-label="左右分屏">◫</button>
         <button id="btn-source" class="icon-btn" title="切换源码视图 (Ctrl+/)" aria-label="源码视图">&lt;/&gt;</button>
         <button id="btn-publish" class="primary-btn" title="一稿多发与导出 (Ctrl+Shift+C)">发布 / 导出</button>
+        <button id="btn-settings" class="icon-btn" title="设置中心 (Ctrl+,)" aria-label="设置中心">⚙</button>
         <button id="btn-help" class="icon-btn" title="功能说明与快捷键速查 (F1)" aria-label="功能说明">?</button>
       </div>
     </header>
@@ -321,6 +322,133 @@
         <button id="upd-manual" type="button" class="secondary-btn hidden">改用手动更新</button>
         <button id="upd-recheck" type="button" class="secondary-btn hidden">重新检查</button>
         <button id="upd-primary" type="button" class="primary-btn hidden">立即更新</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- 原生 <dialog>：轻量设置中心（外观 / 写作 / 更新） -->
+  <dialog id="settings-dialog" closedby="any" aria-labelledby="settings-title">
+    <div class="modal-box modal-lg settings-box">
+      <div class="modal-head">
+        <h1 id="settings-title">设置中心</h1>
+        <button type="button" class="icon-btn" data-close-dialog="settings-dialog" aria-label="关闭">×</button>
+      </div>
+      <div class="settings-tabs" role="tablist">
+        <button class="settab active" data-set="appearance" role="tab" aria-selected="true">外观与主题</button>
+        <button class="settab" data-set="writing" role="tab" aria-selected="false">界面与写作</button>
+        <button class="settab" data-set="about" role="tab" aria-selected="false">更新与关于</button>
+      </div>
+      <div class="settings-body">
+        <section id="set-pane-appearance" class="set-pane">
+          <div class="set-group">
+            <h2>基础皮肤</h2>
+            <div class="skin-cards">
+              <button type="button" class="skin-card" data-skin-card="nordic">
+                <span>北欧</span><small>留白靛蓝</small>
+              </button>
+              <button type="button" class="skin-card" data-skin-card="zen">
+                <span>宣墨</span><small>宣纸朱砂</small>
+              </button>
+              <button type="button" class="skin-card" data-skin-card="graphite">
+                <span>石墨</span><small>哑光深色</small>
+              </button>
+              <button type="button" class="skin-card" data-skin-card="swiss">
+                <span>硬蓝</span><small>瑞士包豪斯</small>
+              </button>
+            </div>
+          </div>
+
+          <div class="set-group">
+            <h2>编辑区默认字号</h2>
+            <div class="font-row">
+              <input id="set-font-size" type="range" min="12" max="28" step="0.5" aria-label="编辑区字号">
+              <span id="set-font-size-val" class="font-val">15.5 px</span>
+              <button id="btn-font-size-reset" type="button" class="mini-btn">重置 15.5px</button>
+            </div>
+          </div>
+
+          <div class="set-group">
+            <h2>自定义 CSS 主题</h2>
+            <div class="theme-row">
+              <select id="set-theme-select" aria-label="已安装主题">
+                <option value="">不使用外部主题</option>
+              </select>
+              <button id="btn-theme-import" type="button" class="mini-btn">导入 .css</button>
+              <button id="btn-theme-template" type="button" class="mini-btn">新建示例模板</button>
+              <button id="btn-theme-open" type="button" class="mini-btn">打开主题目录</button>
+              <button id="btn-theme-refresh" type="button" class="mini-btn">刷新</button>
+            </div>
+            <p id="set-theme-hint" class="muted-tip">主题叠加在当前基础皮肤之上，可随时切回内置皮肤。</p>
+          </div>
+
+          <div class="set-group">
+            <h2>附加自定义 CSS</h2>
+            <textarea id="set-custom-css" class="css-editor" spellcheck="false"
+              placeholder=":root { --ui-accent: #1f7a5c; }&#10;.ProseMirror { line-height: 1.9; }&#10;/* 常用变量：--ui-bg / --ui-panel / --ui-text / --ui-accent */"></textarea>
+            <div class="set-actions">
+              <span class="muted-tip">输入后防抖 220ms 实时生效并保存</span>
+              <div class="set-actions-btns">
+                <button id="btn-custom-css-sample" type="button" class="mini-btn">填入示例</button>
+                <button id="btn-custom-css-clear" type="button" class="mini-btn">清空 CSS</button>
+              </div>
+            </div>
+            <p id="set-custom-css-status" class="css-status muted-tip" role="status" aria-live="polite">输入后防抖 220ms 实时生效并保存；写坏了可按 Ctrl+Alt+Shift+0 一键重置</p>
+          </div>
+        </section>
+
+        <section id="set-pane-writing" class="set-pane hidden">
+          <label class="set-toggle">
+            <input id="set-show-publish" type="checkbox">
+            <span>
+              <strong>在顶栏显示「发布 / 导出」按钮</strong>
+              <small>隐藏后仍可按 Ctrl+Shift+C 或 Ctrl+K 随时打开发布工作台</small>
+            </span>
+          </label>
+          <label class="set-toggle">
+            <input id="set-focus-mode" type="checkbox">
+            <span>
+              <strong>专注模式</strong>
+              <small>只高亮当前段落，其余内容柔化淡出</small>
+            </span>
+          </label>
+          <label class="set-toggle">
+            <input id="set-typewriter-mode" type="checkbox">
+            <span>
+              <strong>打字机模式</strong>
+              <small>当前输入行始终保持在屏幕中央</small>
+            </span>
+          </label>
+          <label class="set-toggle">
+            <input id="set-sidebar" type="checkbox">
+            <span>
+              <strong>显示左侧边栏</strong>
+              <small>文件树 / 大纲 / 全文件夹搜索</small>
+            </span>
+          </label>
+        </section>
+
+        <section id="set-pane-about" class="set-pane hidden">
+          <label class="set-toggle">
+            <input id="set-auto-update" type="checkbox">
+            <span>
+              <strong>启动后自动静默检查更新</strong>
+              <small>不会弹窗打断写作，只静默核验 GitHub Releases</small>
+            </span>
+          </label>
+          <div class="about-row">
+            <span>当前版本 <strong id="set-version">—</strong></span>
+            <button id="btn-check-update" type="button" class="secondary-btn">立即检查更新</button>
+          </div>
+          <div class="about-note">
+            <strong>本地数据与主题</strong>
+            <p>完全离线、零遥测。文档、设置与 themes/*.css 主题都保存在本机应用数据目录，不经过任何服务器。</p>
+            <button id="btn-about-open-themes" type="button" class="mini-btn">打开主题目录</button>
+          </div>
+        </section>
+      </div>
+      <div class="modal-foot settings-foot">
+        <span class="muted-tip">设置即时保存 · 随时 Ctrl+, 打开 · CSS 写坏可按 Ctrl+Alt+Shift+0 急救</span>
+        <button type="button" class="secondary-btn" data-close-dialog="settings-dialog">完成</button>
       </div>
     </div>
   </dialog>

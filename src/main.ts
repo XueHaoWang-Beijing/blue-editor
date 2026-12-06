@@ -6,7 +6,13 @@ import './styles/app.css';
 
 import DiffMatchPatch from 'diff-match-patch';
 import { createBlueEditor } from './editor/createEditor';
-import { bridge, isMac, type AppSettings, type DirEntryItem } from './services/bridge';
+import {
+  bridge,
+  isMac,
+  type AppSettings,
+  type CustomThemeMeta,
+  type DirEntryItem,
+} from './services/bridge';
 import { editorJsonToMarkdown, markdownToCleanHtml } from './services/markdown';
 import {
   buildPlatformHtml,
@@ -122,6 +128,133 @@ let aiResultText = '';
 let pendingUpdate: UpdateInfo | null = null;
 let updBusy = false;
 
+// 自定义 CSS 主题状态
+let customThemes: CustomThemeMeta[] = [];
+let customCssTimer: number | null = null;
+let currentAppVersion = '';
+
+// ---------- 自定义 CSS 语法校验 ----------
+type CssCheckLevel = 'ok' | 'warn' | 'error';
+interface CssCheck {
+  level: CssCheckLevel;
+  message: string;
+}
+
+const DEFAULT_CSS_STATUS = '输入后防抖 220ms 实时生效并保存；写坏了可按 Ctrl+Alt+Shift+0 一键重置';
+const DEFAULT_THEME_HINT = '主题叠加在当前基础皮肤之上，可随时切回内置皮肤。';
+const SAMPLE_CUSTOM_CSS = `/* 示例：主色、背景与正文行高，可随手改数值 */
+:root {
+  --ui-accent: #1f7a5c;
+  --ui-bg: #fbfcfd;
+}
+.ProseMirror {
+  line-height: 1.9;
+}
+`;
+
+/** 纯函数：轻量 CSS 语法体检，跳过字符串字面量与注释，避免误报 */
+export function validateCustomCss(css: string): CssCheck {
+  let inComment = false;
+  let commentLine = 1;
+  let quote = '';
+  let escaped = false;
+  let line = 1;
+  let segmentStart = 0;
+  let extraCloseLine = 0;
+  const braceLines: number[] = [];
+  const rules: Array<{ selector: string; bodyStart: number }> = [];
+  let dangerous = false;
+
+  for (let i = 0; i < css.length; i++) {
+    const ch = css[i];
+    if (ch === '\n') line += 1;
+    if (inComment) {
+      if (ch === '*' && css[i + 1] === '/') {
+        inComment = false;
+        i += 1;
+      }
+      continue;
+    }
+    if (quote) {
+      if (escaped) escaped = false;
+      else if (ch === '\\') escaped = true;
+      else if (ch === quote) quote = '';
+      continue;
+    }
+    if (ch === '/' && css[i + 1] === '*') {
+      inComment = true;
+      commentLine = line;
+      i += 1;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      continue;
+    }
+    if (ch === '{') {
+      rules.push({ selector: css.slice(segmentStart, i), bodyStart: i + 1 });
+      braceLines.push(line);
+      continue;
+    }
+    if (ch === '}') {
+      if (!braceLines.length) {
+        if (!extraCloseLine) extraCloseLine = line;
+        continue;
+      }
+      braceLines.pop();
+      const rule = rules.pop();
+      if (
+        rule &&
+        matchesShellSelector(rule.selector) &&
+        hasDangerousDecl(css.slice(rule.bodyStart, i))
+      ) {
+        dangerous = true;
+      }
+      segmentStart = i + 1;
+    }
+  }
+
+  if (inComment) {
+    return { level: 'error', message: `第 ${commentLine} 行存在未闭合的注释 /*，本次未应用` };
+  }
+  if (extraCloseLine) {
+    return {
+      level: 'error',
+      message: `第 ${extraCloseLine} 行花括号不匹配，请检查 { } 后自动生效`,
+    };
+  }
+  if (braceLines.length) {
+    return {
+      level: 'error',
+      message: `第 ${braceLines[braceLines.length - 1]} 行花括号不匹配，请检查 { } 后自动生效`,
+    };
+  }
+  if (dangerous) {
+    return {
+      level: 'warn',
+      message: '检测到可能隐藏主界面的规则；若误操作可随时按 Ctrl+Alt+Shift+0 一键重置',
+    };
+  }
+  return { level: 'ok', message: '' };
+}
+
+function matchesShellSelector(selector: string): boolean {
+  const cleaned = selector.replace(/\/\*[\s\S]*?\*\//g, ' ');
+  return cleaned.split(',').some((part) => {
+    const trimmed = part.trim();
+    // 仅当选择器末段直接作用于 html / body / #shell 时预警，避免误伤隐藏单个子按钮
+    return /(?:^|[\s>+~])(?:html|body|#shell)(?:[.:#\[][^\s>+~]*)?$/i.test(trimmed);
+  });
+}
+
+function hasDangerousDecl(body: string): boolean {
+  return (
+    /display\s*:\s*none(?=\s|;|}|!|$)/i.test(body) ||
+    /visibility\s*:\s*hidden(?=\s|;|}|!|$)/i.test(body) ||
+    /opacity\s*:\s*0(?:\.0+)?(?=\s|;|}|!|$)/i.test(body)
+  );
+}
+
 function showToast(msg: string): void {
   const el = $('toast');
   el.textContent = msg;
@@ -163,18 +296,226 @@ const blueEd = createBlueEditor({
 });
 
 // ---------- 皮肤与模式 ----------
-function applySkin(skin: AppSettings['skin'] = 'nordic'): void {
+function syncSkinSelectValue(): void {
+  const sel = $<HTMLSelectElement>('skin-select');
+  sel.value = settings.customThemeId ? `custom:${settings.customThemeId}` : settings.skin || 'nordic';
+}
+
+function syncSettingsSkinCards(): void {
+  document.querySelectorAll<HTMLElement>('.skin-card').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.skinCard === settings.skin);
+  });
+}
+
+function applySkin(
+  skin: AppSettings['skin'] = 'nordic',
+  opts: { persist?: boolean; clearCustom?: boolean } = {}
+): void {
   const valid = ['nordic', 'zen', 'graphite', 'swiss'].includes(skin || '') ? skin! : 'nordic';
   document.documentElement.dataset.skin = valid;
-  $<HTMLSelectElement>('skin-select').value = valid;
   settings.skin = valid;
-  void bridge.settingsSet({ skin: valid });
+  const clearCustom = opts.clearCustom !== false;
+  if (clearCustom) {
+    settings.customThemeId = '';
+    removeStyleById('blue-custom-theme-style');
+    const sel = $<HTMLSelectElement>('set-theme-select');
+    if (sel) sel.value = '';
+  }
+  if (opts.persist !== false) {
+    void bridge.settingsSet(clearCustom ? { skin: valid, customThemeId: '' } : { skin: valid });
+  }
+  syncSkinSelectValue();
+  syncSettingsSkinCards();
+}
+
+// ---------- 自定义 CSS 主题注入 ----------
+function ensureStyleById(id: string): HTMLStyleElement {
+  const exists = document.getElementById(id) as HTMLStyleElement | null;
+  if (exists) return exists;
+  const el = document.createElement('style');
+  el.id = id;
+  document.head.appendChild(el);
+  return el;
+}
+
+function removeStyleById(id: string): void {
+  document.getElementById(id)?.remove();
+}
+
+function setCssStatus(check: CssCheck): void {
+  const el = document.getElementById('set-custom-css-status');
+  if (!el) return;
+  el.classList.remove('ok', 'warn', 'error');
+  el.textContent = check.level === 'ok' ? DEFAULT_CSS_STATUS : check.message;
+  el.classList.add(check.level);
+}
+
+function setThemeHint(message: string, level: CssCheckLevel = 'ok'): void {
+  const el = document.getElementById('set-theme-hint');
+  if (!el) return;
+  el.classList.remove('ok', 'warn', 'error');
+  el.textContent = message;
+  el.classList.add(level);
+}
+
+function setCustomThemeCss(css: string): void {
+  if (!css.trim()) {
+    removeStyleById('blue-custom-theme-style');
+    return;
+  }
+  const el = ensureStyleById('blue-custom-theme-style');
+  // 保证外部主题始终位于内联附加 CSS 之前，确保「基础皮肤 → 外部主题 → 内联微调」层级恒定
+  const inlineCssEl = document.getElementById('blue-custom-css-style');
+  if (inlineCssEl && el.compareDocumentPosition(inlineCssEl) & Node.DOCUMENT_POSITION_PRECEDING) {
+    document.head.insertBefore(el, inlineCssEl);
+  }
+  el.textContent = css;
+}
+
+function applyCustomCss(css: string, persist = true): void {
+  settings.customCss = css;
+  const check = validateCustomCss(css);
+  setCssStatus(check);
+  // 语法残缺时保留用户输入但暂不注入，避免把界面写坏；补全后自动热生效
+  if (check.level === 'error') {
+    if (persist) void bridge.settingsSet({ customCss: css });
+    return;
+  }
+  if (!css.trim()) {
+    removeStyleById('blue-custom-css-style');
+  } else {
+    ensureStyleById('blue-custom-css-style').textContent = css;
+  }
+  if (persist) void bridge.settingsSet({ customCss: css });
+}
+
+function clearCustomTheme(persist = true): void {
+  settings.customThemeId = '';
+  removeStyleById('blue-custom-theme-style');
+  setThemeHint(DEFAULT_THEME_HINT, 'ok');
+  if (persist) void bridge.settingsSet({ customThemeId: '' });
+  syncSkinSelectValue();
+  const sel = $<HTMLSelectElement>('set-theme-select');
+  if (sel) sel.value = '';
+}
+
+async function activateCustomTheme(id: string, persist = true): Promise<boolean> {
+  try {
+    const css = await bridge.themesRead(id);
+    const check = validateCustomCss(css);
+    if (check.level === 'error') {
+      clearCustomTheme(persist);
+      const msg = `主题「${id}」存在 CSS 语法错误：${check.message}，已跳过注入`;
+      setThemeHint(`${msg}。请修正文件后重新选择。`, 'error');
+      showToast(msg);
+      return false;
+    }
+    setThemeHint(check.level === 'warn' ? check.message : DEFAULT_THEME_HINT, check.level);
+    setCustomThemeCss(css);
+    settings.customThemeId = id;
+    if (persist) await bridge.settingsSet({ customThemeId: id });
+    syncSkinSelectValue();
+    const sel = $<HTMLSelectElement>('set-theme-select');
+    if (sel) sel.value = id;
+    return true;
+  } catch (err) {
+    showToast(`启用主题失败：${err}`);
+    clearCustomTheme(persist);
+    return false;
+  }
+}
+
+/** 重置全部自定义外观，作为写坏 CSS 的救命入口 */
+function resetCustomAppearance(): void {
+  settings.customThemeId = '';
+  settings.customCss = '';
+  removeStyleById('blue-custom-theme-style');
+  removeStyleById('blue-custom-css-style');
+  const ta = $<HTMLTextAreaElement>('set-custom-css');
+  if (ta) ta.value = '';
+  const sel = $<HTMLSelectElement>('set-theme-select');
+  if (sel) sel.value = '';
+  if (customCssTimer !== null) window.clearTimeout(customCssTimer);
+  customCssTimer = null;
+  setCssStatus({ level: 'ok', message: '' });
+  setThemeHint(DEFAULT_THEME_HINT, 'ok');
+  void bridge.settingsSet({ customThemeId: '', customCss: '' });
+  syncSkinSelectValue();
+  showToast('已重置自定义 CSS，恢复默认外观');
+}
+
+function renderSkinSelectOptions(): void {
+  const sel = $<HTMLSelectElement>('skin-select');
+  sel.innerHTML = '';
+  const builtins: Array<[AppSettings['skin'], string]> = [
+    ['nordic', '北欧'],
+    ['zen', '宣墨'],
+    ['graphite', '石墨'],
+    ['swiss', '硬蓝'],
+  ];
+  for (const [value, label] of builtins) {
+    const opt = document.createElement('option');
+    opt.value = value!;
+    opt.textContent = label;
+    sel.appendChild(opt);
+  }
+  if (customThemes.length) {
+    const group = document.createElement('optgroup');
+    group.label = '自定义主题';
+    for (const theme of customThemes) {
+      const opt = document.createElement('option');
+      opt.value = `custom:${theme.id}`;
+      opt.textContent = theme.name;
+      group.appendChild(opt);
+    }
+    sel.appendChild(group);
+  }
+  syncSkinSelectValue();
+}
+
+function renderSettingsThemeOptions(): void {
+  const sel = $<HTMLSelectElement>('set-theme-select');
+  if (!sel) return;
+  sel.innerHTML = '';
+  const none = document.createElement('option');
+  none.value = '';
+  none.textContent = '不使用外部主题';
+  sel.appendChild(none);
+  for (const theme of customThemes) {
+    const opt = document.createElement('option');
+    opt.value = theme.id;
+    opt.textContent = theme.name;
+    sel.appendChild(opt);
+  }
+  sel.value = settings.customThemeId || '';
+}
+
+async function refreshCustomThemes(): Promise<void> {
+  try {
+    customThemes = await bridge.themesList();
+  } catch (err) {
+    customThemes = [];
+    showToast(`读取主题列表失败：${err}`);
+  }
+  renderSkinSelectOptions();
+  renderSettingsThemeOptions();
+}
+
+/** 顶栏「发布 / 导出」按钮显隐：隐藏只影响入口，快捷键与命令面板照常可用 */
+function applyShowPublishButton(show: boolean, persist = true): void {
+  settings.showPublishButton = show;
+  $('btn-publish').classList.toggle('hidden', !show);
+  const box = $<HTMLInputElement>('set-show-publish');
+  if (box) box.checked = show;
+  if (persist) void bridge.settingsSet({ showPublishButton: show });
 }
 
 function setFocusMode(on: boolean): void {
   focusMode = on;
   document.body.classList.toggle('focus-mode', on);
   $('btn-focus').classList.toggle('active', on);
+  const box = $<HTMLInputElement>('set-focus-mode');
+  if (box) box.checked = on;
   blueEd.refreshFocusBlock();
   void bridge.settingsSet({ focusMode: on });
 }
@@ -182,6 +523,8 @@ function setFocusMode(on: boolean): void {
 function setTypewriterMode(on: boolean): void {
   typewriterMode = on;
   $('btn-typewriter').classList.toggle('active', on);
+  const box = $<HTMLInputElement>('set-typewriter-mode');
+  if (box) box.checked = on;
   void bridge.settingsSet({ typewriterMode: on });
 }
 
@@ -224,6 +567,10 @@ function applyEditorFontSize(
   editorFontSize = next;
   document.documentElement.style.setProperty('--editor-font-size', `${next}px`);
   settings.editorFontSize = next;
+  const range = document.getElementById('set-font-size') as HTMLInputElement | null;
+  if (range) range.value = String(next);
+  const labelEl = document.getElementById('set-font-size-val');
+  if (labelEl) labelEl.textContent = `${formatFontSizeLabel(next)} px`;
 
   if (persist && changed) {
     if (fontSizeSaveTimer !== null) window.clearTimeout(fontSizeSaveTimer);
@@ -265,6 +612,8 @@ function toggleSidebar(force?: boolean): void {
   const next = force !== undefined ? force : sb.classList.contains('hidden');
   sb.classList.toggle('hidden', !next);
   $('btn-sidebar').classList.toggle('active', next);
+  const box = $<HTMLInputElement>('set-sidebar');
+  if (box) box.checked = next;
   void bridge.settingsSet({ sidebar: next });
 }
 
@@ -774,6 +1123,17 @@ function collectCommands(): CmdEntry[] {
     { title: '导出 Word 文档 (.docx)', sub: '内置生成，无需安装 Pandoc', run: () => void handleExportDocx() },
     { title: '导出单文件 HTML', sub: '本地图片内嵌为单文件', run: () => void handleExportHtml() },
     { title: '导出无页眉页脚 PDF (.pdf)', sub: '离屏静默直出，无需 WPS / Word / Pandoc', run: () => void handleExportPdf() },
+    { title: '打开设置中心', sub: '皮肤、字号、自定义 CSS 与界面偏好', kbd: 'Ctrl+,', run: () => void openSettingsDialog() },
+    {
+      title: '隐藏 / 显示顶部「发布 / 导出」按钮',
+      sub: '隐藏后仍可用 Ctrl+Shift+C 或本面板打开发布台',
+      run: () => {
+        const show = settings.showPublishButton === false;
+        applyShowPublishButton(show);
+        showToast(show ? '已显示顶栏「发布 / 导出」按钮' : '已隐藏顶栏「发布 / 导出」按钮');
+      },
+    },
+    { title: '重置自定义 CSS（恢复默认外观）', sub: '清除外部主题与内联 CSS，防止写坏无法恢复', run: () => resetCustomAppearance() },
     { title: '中文排版一键修正', sub: '自动加空格/全角标点，支持 Ctrl+Z 撤回', kbd: 'Ctrl+Shift+T', run: () => runCnTypography() },
     { title: '全文件夹毫秒搜索', sub: 'Rust 原生全文检索整个目录', kbd: 'Ctrl+Shift+F', run: () => { toggleSidebar(true); switchSidebarPane('search'); } },
     { title: '版本时光机', sub: '查看历史快照与红绿对比', run: () => void openHistoryDialog() },
@@ -1368,6 +1728,50 @@ async function runManualDownload(info: UpdateInfo): Promise<void> {
   }
 }
 
+// ---------- 设置中心 ----------
+type SettingsTab = 'appearance' | 'writing' | 'about';
+
+function switchSettingsTab(name: SettingsTab): void {
+  document.querySelectorAll<HTMLElement>('.settab').forEach((btn) => {
+    const active = btn.dataset.set === name;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-selected', String(active));
+  });
+  $('set-pane-appearance').classList.toggle('hidden', name !== 'appearance');
+  $('set-pane-writing').classList.toggle('hidden', name !== 'writing');
+  $('set-pane-about').classList.toggle('hidden', name !== 'about');
+}
+
+function syncSettingsDialog(): void {
+  syncSettingsSkinCards();
+  $<HTMLInputElement>('set-font-size').value = String(editorFontSize);
+  $('set-font-size-val').textContent = `${formatFontSizeLabel(editorFontSize)} px`;
+  renderSettingsThemeOptions();
+  $<HTMLTextAreaElement>('set-custom-css').value = settings.customCss || '';
+  $<HTMLInputElement>('set-show-publish').checked = settings.showPublishButton !== false;
+  $<HTMLInputElement>('set-focus-mode').checked = focusMode;
+  $<HTMLInputElement>('set-typewriter-mode').checked = typewriterMode;
+  $<HTMLInputElement>('set-sidebar').checked = !$('sidebar').classList.contains('hidden');
+  $<HTMLInputElement>('set-auto-update').checked = settings.autoCheckUpdate !== false;
+  $('set-version').textContent = currentAppVersion ? fmtVer(currentAppVersion) : '—';
+}
+
+async function openSettingsDialog(tab: SettingsTab = 'appearance'): Promise<void> {
+  switchSettingsTab(tab);
+  syncSettingsDialog();
+  const dlg = $<HTMLDialogElement>('settings-dialog');
+  if (!dlg.open) dlg.showModal();
+  if (!currentAppVersion) {
+    currentAppVersion = await bridge.getAppVersion();
+    $('set-version').textContent = fmtVer(currentAppVersion);
+  }
+}
+
+async function refreshThemesAndToast(): Promise<void> {
+  await refreshCustomThemes();
+  showToast(customThemes.length ? `已加载 ${customThemes.length} 个自定义主题` : '暂无自定义主题');
+}
+
 // ---------- 使用说明 / 快捷键速查弹窗 ----------
 interface HelpCard {
   icon: string;
@@ -1404,6 +1808,9 @@ const HELP_GROUPS: Record<'write' | 'focus' | 'publish' | 'efficiency', HelpCard
     { icon: '⧉', name: '专业复制', desc: '代码块右上角一键复制纯代码；选中任意文字按 Ctrl+Alt+C 复制为精确 Markdown。', kbd: 'Ctrl+Alt+C' },
   ],
   efficiency: [
+    { icon: '⚙', name: '设置中心', desc: '一个地方管理皮肤、字号、界面开关、更新检查与自定义 CSS 主题，随时按 Ctrl+, 打开。', kbd: 'Ctrl+,', try: () => { $<HTMLDialogElement>('help-dialog').close(); void openSettingsDialog(); }, tryLabel: '打开' },
+    { icon: 'CSS', name: '自定义 CSS 主题', desc: '把 .css 放进本机 themes 目录，或直接在设置中心编写附加 CSS；写坏了可用命令面板一键重置。', try: () => { $<HTMLDialogElement>('help-dialog').close(); void openSettingsDialog('appearance'); }, tryLabel: '去设置' },
+    { icon: '⛑', name: 'CSS 急救重置', desc: '自定义 CSS 写坏导致界面不可用时，按 Windows Ctrl+Alt+Shift+0 或 macOS ⌘⌥⇧0，无需进设置即可清空外部主题与内联 CSS。', kbd: 'Ctrl+Alt+Shift+0' },
     { icon: '▤', name: '多标签页', desc: '顶部可以同时打开多篇文档，点标签切换，标签上的小圆点表示有未保存修改。', kbd: 'Ctrl+N', try: () => { $<HTMLDialogElement>('help-dialog').close(); createTab({ title: '未命名.md', content: '' }); }, tryLabel: '新建' },
     { icon: '⌕', name: '全文件夹毫秒搜索', desc: 'Rust 原生遍历整个笔记目录，输入关键词秒出命中位置，点结果直接跳转。', kbd: 'Ctrl+Shift+F', try: () => { $<HTMLDialogElement>('help-dialog').close(); toggleSidebar(true); switchSidebarPane('search'); }, tryLabel: '试一下' },
     { icon: '⌘', name: '万能命令面板', desc: '所有功能都在这一个框里：输入命令名、文件名或皮肤名，回车即可执行。', kbd: 'Ctrl+K', try: () => { $<HTMLDialogElement>('help-dialog').close(); openCmdPalette(); }, tryLabel: '打开' },
@@ -1555,8 +1962,107 @@ function bindEvents(): void {
   $('btn-close-split').addEventListener('click', () => toggleSplitPane(false));
   $('btn-source').addEventListener('click', toggleSourceMode);
   $('btn-publish').addEventListener('click', () => openPublishDialog('wechat'));
+  $('btn-settings').addEventListener('click', () => void openSettingsDialog());
   $('btn-help').addEventListener('click', openHelpDialog);
   $('btn-version').addEventListener('click', () => void openUpdateDialog(true));
+
+  // 设置中心：3 个 Tab 与全部控件
+  document.querySelectorAll<HTMLElement>('.settab').forEach((btn) => {
+    btn.addEventListener('click', () => switchSettingsTab(btn.dataset.set as SettingsTab));
+  });
+  document.querySelectorAll<HTMLElement>('.skin-card').forEach((btn) => {
+    btn.addEventListener('click', () => applySkin(btn.dataset.skinCard as AppSettings['skin']));
+  });
+  $<HTMLInputElement>('set-font-size').addEventListener('input', (e) => {
+    applyEditorFontSize(Number((e.target as HTMLInputElement).value), { toast: false });
+  });
+  $('btn-font-size-reset').addEventListener('click', resetEditorFontSize);
+  $<HTMLSelectElement>('set-theme-select').addEventListener('change', (e) => {
+    const id = (e.target as HTMLSelectElement).value;
+    if (id) void activateCustomTheme(id);
+    else clearCustomTheme();
+  });
+  $('btn-theme-import').addEventListener('click', async () => {
+    try {
+      const meta = await bridge.themesImport();
+      if (!meta) return;
+      await refreshCustomThemes();
+      await activateCustomTheme(meta.id);
+      showToast(`已导入主题：${meta.name}`);
+    } catch (err) {
+      showToast(`导入主题失败：${err}`);
+    }
+  });
+  $('btn-theme-template').addEventListener('click', async () => {
+    try {
+      const meta = await bridge.themesCreateTemplate();
+      await refreshCustomThemes();
+      await activateCustomTheme(meta.id);
+      showToast(`示例主题已就绪：${meta.name}`);
+    } catch (err) {
+      showToast(`创建示例主题失败：${err}`);
+    }
+  });
+  $('btn-theme-open').addEventListener('click', async () => {
+    const dir = await bridge.themesOpenDir();
+    showToast(dir);
+  });
+  $('btn-theme-refresh').addEventListener('click', () => void refreshThemesAndToast());
+  $<HTMLTextAreaElement>('set-custom-css').addEventListener('input', (e) => {
+    const css = (e.target as HTMLTextAreaElement).value;
+    if (customCssTimer !== null) window.clearTimeout(customCssTimer);
+    customCssTimer = window.setTimeout(() => {
+      customCssTimer = null;
+      applyCustomCss(css);
+    }, 220);
+  });
+  $('btn-custom-css-sample').addEventListener('click', () => {
+    const ta = $<HTMLTextAreaElement>('set-custom-css');
+    if (ta.value.trim()) {
+      showToast('当前已有自定义 CSS，请先清空后再填入示例');
+      return;
+    }
+    if (customCssTimer !== null) window.clearTimeout(customCssTimer);
+    customCssTimer = null;
+    ta.value = SAMPLE_CUSTOM_CSS;
+    applyCustomCss(SAMPLE_CUSTOM_CSS);
+  });
+  $('btn-custom-css-clear').addEventListener('click', () => {
+    if (customCssTimer !== null) window.clearTimeout(customCssTimer);
+    customCssTimer = null;
+    $<HTMLTextAreaElement>('set-custom-css').value = '';
+    applyCustomCss('');
+    setCssStatus({ level: 'ok', message: '' });
+    showToast('已清空附加自定义 CSS');
+  });
+  $<HTMLInputElement>('set-show-publish').addEventListener('change', (e) => {
+    const show = (e.target as HTMLInputElement).checked;
+    applyShowPublishButton(show);
+    showToast(show ? '已显示顶栏「发布 / 导出」按钮' : '已隐藏顶栏「发布 / 导出」按钮');
+  });
+  $<HTMLInputElement>('set-focus-mode').addEventListener('change', (e) =>
+    setFocusMode((e.target as HTMLInputElement).checked)
+  );
+  $<HTMLInputElement>('set-typewriter-mode').addEventListener('change', (e) =>
+    setTypewriterMode((e.target as HTMLInputElement).checked)
+  );
+  $<HTMLInputElement>('set-sidebar').addEventListener('change', (e) =>
+    toggleSidebar((e.target as HTMLInputElement).checked)
+  );
+  $<HTMLInputElement>('set-auto-update').addEventListener('change', (e) => {
+    const on = (e.target as HTMLInputElement).checked;
+    settings.autoCheckUpdate = on;
+    $<HTMLInputElement>('upd-auto-check').checked = on;
+    void bridge.settingsSet({ autoCheckUpdate: on });
+  });
+  $('btn-check-update').addEventListener('click', () => {
+    $<HTMLDialogElement>('settings-dialog').close();
+    void openUpdateDialog(true);
+  });
+  $('btn-about-open-themes').addEventListener('click', async () => {
+    const dir = await bridge.themesOpenDir();
+    showToast(dir);
+  });
 
   // 使用说明弹窗：关键词过滤 + 分类标签
   $<HTMLInputElement>('help-filter').addEventListener('input', renderHelpCards);
@@ -1568,6 +2074,8 @@ function bindEvents(): void {
   $<HTMLInputElement>('upd-auto-check').addEventListener('change', (e) => {
     const on = (e.target as HTMLInputElement).checked;
     settings.autoCheckUpdate = on;
+    const box = document.getElementById('set-auto-update') as HTMLInputElement | null;
+    if (box) box.checked = on;
     void bridge.settingsSet({ autoCheckUpdate: on });
   });
 
@@ -1626,9 +2134,11 @@ function bindEvents(): void {
   $('btn-history').addEventListener('click', () => void openHistoryDialog());
   // 暂隐藏 AI 副驾按钮入口，后续优化后再开放
   // $('btn-ai-settings').addEventListener('click', openAiSettingsDialog);
-  $<HTMLSelectElement>('skin-select').addEventListener('change', (e) =>
-    applySkin((e.target as HTMLSelectElement).value as AppSettings['skin'])
-  );
+  $<HTMLSelectElement>('skin-select').addEventListener('change', (e) => {
+    const value = (e.target as HTMLSelectElement).value;
+    if (value.startsWith('custom:')) void activateCustomTheme(value.slice(7));
+    else applySkin(value as AppSettings['skin']);
+  });
 
   // 页内查找
   $<HTMLInputElement>('find-input').addEventListener('input', (e) => {
@@ -1810,9 +2320,16 @@ function bindEvents(): void {
   // 全局快捷键
   window.addEventListener('keydown', (e) => {
     const mod = e.ctrlKey || e.metaKey;
-    if (e.key === 'F1') {
+    if (mod && e.altKey && e.shiftKey && (e.key === '0' || e.code === 'Digit0')) {
+      // 盲操急救：无视弹窗与样式状态，直接清空外部主题和内联 CSS
+      e.preventDefault();
+      resetCustomAppearance();
+    } else if (e.key === 'F1') {
       e.preventDefault();
       openHelpDialog();
+    } else if (mod && !e.shiftKey && !e.altKey && e.key === ',') {
+      e.preventDefault();
+      void openSettingsDialog();
     } else if (mod && !e.altKey && (e.key === '=' || e.key === '+' || e.code === 'NumpadAdd')) {
       e.preventDefault();
       if (!document.querySelector('dialog[open]')) stepEditorFontSize(1);
@@ -1888,10 +2405,18 @@ async function bootstrap(): Promise<void> {
     const kbd = btn.querySelector('kbd');
     if (kbd) kbd.textContent = '⌘ K';
     btn.title = '万能命令面板 (⌘K)';
+    $('btn-settings').title = '设置中心 (⌘,)';
   }
 
   settings = await bridge.settingsGet();
-  applySkin(settings.skin || 'nordic');
+  await refreshCustomThemes();
+  applySkin(settings.skin || 'nordic', { persist: false, clearCustom: false });
+  applyShowPublishButton(settings.showPublishButton !== false, false);
+  applyCustomCss(settings.customCss || '', false);
+  if (settings.customThemeId) {
+    const ok = await activateCustomTheme(settings.customThemeId, false);
+    if (!ok) void bridge.settingsSet({ customThemeId: '' });
+  }
   if (settings.sidebar === false) toggleSidebar(false);
   if (settings.focusMode) setFocusMode(true);
   if (settings.typewriterMode) setTypewriterMode(true);
@@ -1922,6 +2447,7 @@ async function bootstrap(): Promise<void> {
 
   // 底部版本号显示当前版本；启动 3 秒后纯后台静默检查更新（绝不自动弹窗打断写作）
   void bridge.getAppVersion().then((v) => {
+    currentAppVersion = v;
     const label = fmtVer(v);
     $('btn-version').textContent = label;
     $('btn-version').title = `当前版本 ${label} · 点击检查在线更新`;
@@ -1936,6 +2462,8 @@ async function bootstrap(): Promise<void> {
     openFileByPath,
     setWorkspaceDir,
     applySkin,
+    openSettingsDialog,
+    applyShowPublishButton,
     openPublishDialog,
     openCmdPalette,
     openHelpDialog,

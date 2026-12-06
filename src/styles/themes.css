@@ -3,7 +3,7 @@
    遵循现代 color-scheme + accent-color + scrollbar-color 规范
    ========================================================================== */
 
-:root {
+:where(:root) {
   color-scheme: light;
   --font-body: -apple-system, BlinkMacSystemFont, "Inter", "PingFang SC", "Segoe UI", "Microsoft YaHei", sans-serif;
   --font-mono: "JetBrains Mono", "Cascadia Code", Consolas, Menlo, monospace;
@@ -34,12 +34,13 @@
 }
 
 /* ========== 1. 北欧 Nordic：克制留白 + 皇家靛蓝 ========== */
-html[data-skin="nordic"] {
+/* 使用 :where() 保持零特异度，让用户自定义 CSS 里的 :root 变量在任意皮肤下都能直接覆盖 */
+:where(html[data-skin="nordic"]) {
   color-scheme: light;
 }
 
 /* ========== 2. 宣墨 Zen：宣纸微纹 + 衬线书卷 + 朱砂点睛 ========== */
-html[data-skin="zen"] {
+:where(html[data-skin="zen"]) {
   color-scheme: light;
   --font-body: "Songti SC", "STSong", "Noto Serif CJK SC", "Source Han Serif SC", "SimSun", Georgia, serif;
   --font-mono: "Cascadia Mono", "Courier New", monospace;
@@ -59,20 +60,20 @@ html[data-skin="zen"] {
   --ui-radius: 4px;
 }
 
-html[data-skin="zen"] #wysiwyg-scroll {
+:where(html[data-skin="zen"]) #wysiwyg-scroll {
   background-color: var(--ui-bg);
   background-image: radial-gradient(#dfd7c2 0.75px, transparent 0.75px);
   background-size: 18px 18px;
 }
 
-html[data-skin="zen"] .ProseMirror h1,
-html[data-skin="zen"] .ProseMirror h2 {
+:where(html[data-skin="zen"]) .ProseMirror h1,
+:where(html[data-skin="zen"]) .ProseMirror h2 {
   border-bottom: 1px dashed #cbc1a8;
   padding-bottom: 0.25em;
 }
 
 /* ========== 3. 石墨 Graphite：深邃哑光灰 + 知性蓝 ========== */
-html[data-skin="graphite"] {
+:where(html[data-skin="graphite"]) {
   color-scheme: dark;
   --ui-bg: #121418;
   --ui-panel: #171a20;
@@ -95,7 +96,7 @@ html[data-skin="graphite"] {
 }
 
 /* ========== 4. 硬蓝 Swiss：瑞士包豪斯 + 锐利黑框 + 克莱因蓝 ========== */
-html[data-skin="swiss"] {
+:where(html[data-skin="swiss"]) {
   color-scheme: light;
   --font-body: "Helvetica Neue", "Helvetica", "PingFang SC", "Microsoft YaHei", sans-serif;
   --font-mono: "SF Mono", Consolas, monospace;

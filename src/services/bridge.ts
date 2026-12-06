@@ -44,11 +44,24 @@ export interface DraftRecord {
   savedAt: number;
 }
 
+export interface CustomThemeMeta {
+  id: string;
+  name: string;
+  path: string;
+  size: number;
+}
+
 export interface AppSettings {
   skin?: 'nordic' | 'zen' | 'graphite' | 'swiss';
   sidebar?: boolean;
   focusMode?: boolean;
   typewriterMode?: boolean;
+  /** 当前启用的 themes/*.css 主题 ID，空字符串表示仅用内置皮肤 */
+  customThemeId?: string;
+  /** 设置中心内联编写的附加自定义 CSS */
+  customCss?: string;
+  /** 是否在顶栏显示「发布 / 导出」按钮，默认 true */
+  showPublishButton?: boolean;
   /** 编辑区正文字号（px，默认 15.5，支持 Ctrl+滚轮调节） */
   editorFontSize?: number;
   /** 启动后是否自动静默检查在线更新，默认 true */
@@ -65,6 +78,61 @@ export interface AppSettings {
 
 export const isTauri = (): boolean =>
   typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+
+/** 纯浏览器演示模式下的主题存储（id → { name, css }） */
+const LS_THEMES = 'blue-editor-v1-themes';
+const MAX_THEME_CSS_BYTES = 512 * 1024;
+
+function readLocalThemes(): Record<string, { name: string; css: string }> {
+  try {
+    const raw = JSON.parse(localStorage.getItem(LS_THEMES) || '{}');
+    return raw && typeof raw === 'object' ? raw : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeLocalThemes(map: Record<string, { name: string; css: string }>): void {
+  localStorage.setItem(LS_THEMES, JSON.stringify(map));
+}
+
+function safeThemeId(raw: string): string {
+  const id = raw.trim().replace(/\.css$/i, '').trim();
+  if (!id || id === '.' || id === '..' || id.length > 64) throw new Error('主题名称不合法');
+  if (/[\/\\:*?"<>|\u0000-\u001f]/.test(id)) throw new Error('主题名称包含非法字符');
+  return id;
+}
+
+function localThemeMetas(): CustomThemeMeta[] {
+  const map = readLocalThemes();
+  return Object.entries(map)
+    .map(([id, t]) => ({
+      id,
+      name: t.name || id,
+      path: `themes/${id}.css`,
+      size: new TextEncoder().encode(t.css).length,
+    }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+const THEME_TEMPLATE = `/* Blue Editor 自定义 CSS 主题示例 */
+:root {
+  --ui-bg: #ffffff;
+  --ui-panel: #f7f8fa;
+  --ui-card: #ffffff;
+  --ui-border: #e8ecf1;
+  --ui-text: #181d27;
+  --ui-text2: #535862;
+  --ui-accent: #1f7a5c;
+  --ui-code-bg: #f6f8fb;
+  --font-body: "PingFang SC", "Microsoft YaHei", sans-serif;
+}
+
+.ProseMirror {
+  line-height: 1.85;
+  letter-spacing: 0.01em;
+}
+`;
 
 /** 当前是否为 macOS（菜单快捷键、打印导出等交互需要区分平台） */
 export const isMac = (): boolean =>
@@ -253,6 +321,72 @@ export const bridge = {
     await invoke('settings_set', { patch });
   },
 
+  async themesList(): Promise<CustomThemeMeta[]> {
+    if (!isTauri()) return localThemeMetas();
+    return invoke<CustomThemeMeta[]>('themes_list');
+  },
+
+  async themesRead(id: string): Promise<string> {
+    if (!isTauri()) {
+      const theme = readLocalThemes()[safeThemeId(id)];
+      if (!theme) throw new Error('主题文件不存在');
+      return theme.css;
+    }
+    return invoke<string>('themes_read', { id });
+  },
+
+  /** 导入 .css 主题；用户取消选择时返回 null */
+  async themesImport(): Promise<CustomThemeMeta | null> {
+    if (!isTauri()) {
+      const file = await new Promise<File | null>((resolve) => {
+        const input = document.createElement('input');
+        input.type = 'file';
+        input.accept = '.css';
+        input.addEventListener('change', () => resolve(input.files?.[0] || null), { once: true });
+        input.addEventListener('cancel', () => resolve(null), { once: true });
+        input.click();
+      });
+      if (!file) return null;
+      if (file.size > MAX_THEME_CSS_BYTES) throw new Error('主题文件超过 512 KB 上限');
+      const css = await file.text();
+      const id = safeThemeId(file.name);
+      const map = readLocalThemes();
+      map[id] = { name: id, css };
+      writeLocalThemes(map);
+      return { id, name: id, path: `themes/${id}.css`, size: file.size };
+    }
+    const picked = await openDialog({
+      multiple: false,
+      filters: [{ name: 'CSS 主题', extensions: ['css'] }],
+    });
+    if (typeof picked !== 'string') return null;
+    return invoke<CustomThemeMeta>('themes_import', { srcPath: picked });
+  },
+
+  async themesCreateTemplate(): Promise<CustomThemeMeta> {
+    if (!isTauri()) {
+      const id = 'custom-template';
+      const map = readLocalThemes();
+      if (!map[id]) {
+        map[id] = { name: id, css: THEME_TEMPLATE };
+        writeLocalThemes(map);
+      }
+      const css = map[id].css;
+      return {
+        id,
+        name: id,
+        path: `themes/${id}.css`,
+        size: new TextEncoder().encode(css).length,
+      };
+    }
+    return invoke<CustomThemeMeta>('themes_create_template');
+  },
+
+  async themesOpenDir(): Promise<string> {
+    if (!isTauri()) return '浏览器演示模式：主题保存在 localStorage，无本地目录可打开';
+    return invoke<string>('themes_open_dir');
+  },
+
   async openExternal(url: string): Promise<void> {
     if (!/^(https?:|mailto:)/i.test(url)) return;
     if (isTauri()) {
@@ -283,7 +417,7 @@ export const bridge = {
 
   /** 当前应用版本（来自 Rust Cargo.toml） */
   async getAppVersion(): Promise<string> {
-    if (!isTauri()) return '1.0.4';
+    if (!isTauri()) return '1.0.5';
     return invoke<string>('get_app_version');
   },
 

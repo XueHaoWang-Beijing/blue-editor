@@ -17,6 +17,8 @@ const MD_EXTS: &[&str] = &["md", "markdown", "mdown", "txt"];
 const IMG_EXTS: &[&str] = &["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "ico", "avif"];
 const HIST_KEEP: usize = 100;
 const HIST_MAX_AGE_MS: u64 = 90 * 24 * 3600 * 1000;
+/// 单个自定义 CSS 主题的体积上限（512 KB），防止误导入巨型文件拖垮渲染
+const THEME_CSS_MAX_BYTES: u64 = 512 * 1024;
 
 fn now_ms() -> u64 {
     SystemTime::now()
@@ -69,6 +71,12 @@ fn drafts_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
 
 fn settings_file(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     Ok(app_data_dir(app)?.join("settings.json"))
+}
+
+fn themes_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    let dir = app_data_dir(app)?.join("themes");
+    fs::create_dir_all(&dir).map_err(|e| format!("创建主题目录失败: {e}"))?;
+    Ok(dir)
 }
 
 // ---------- 数据结构 ----------
@@ -136,6 +144,15 @@ struct DraftRecord {
 struct ImageBase64Resp {
     mime: String,
     base64: String,
+}
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct CustomThemeMeta {
+    id: String,
+    name: String,
+    path: String,
+    size: u64,
 }
 
 /// GitHub Releases 最新发行版信息（camelCase 交给前端）
@@ -799,6 +816,159 @@ fn settings_set(app: tauri::AppHandle, patch: serde_json::Value) -> Result<(), S
     fs::write(f, json).map_err(|e| e.to_string())
 }
 
+// ---------- 自定义 CSS 主题 ----------
+
+/// 校验主题 id：只允许单个安全文件名，杜绝路径穿越与非法字符
+fn sanitize_theme_id(raw: &str) -> Result<String, String> {
+    let mut name = raw.trim();
+    if name.to_lowercase().ends_with(".css") {
+        name = &name[..name.len() - 4];
+    }
+    let name = name.trim();
+    if name.is_empty() {
+        return Err("主题名称不能为空".into());
+    }
+    if name == "." || name == ".." {
+        return Err("主题名称不合法".into());
+    }
+    if name.chars().count() > 64 {
+        return Err("主题名称不能超过 64 个字符".into());
+    }
+    if name.chars().any(|c| {
+        c.is_control() || matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|')
+    }) {
+        return Err("主题名称包含非法字符".into());
+    }
+    Ok(name.to_string())
+}
+
+fn theme_meta(id: &str, path: &Path) -> CustomThemeMeta {
+    CustomThemeMeta {
+        id: id.to_string(),
+        name: id.to_string(),
+        path: path.to_string_lossy().to_string(),
+        size: fs::metadata(path).map(|m| m.len()).unwrap_or(0),
+    }
+}
+
+/// 取出主题文件路径，同时保证 id 合法且不会逃出主题目录
+fn theme_file_in_dir(dir: &Path, id: &str) -> Result<PathBuf, String> {
+    let safe = sanitize_theme_id(id)?;
+    Ok(dir.join(format!("{safe}.css")))
+}
+
+fn themes_list_in_dir(dir: &Path) -> Result<Vec<CustomThemeMeta>, String> {
+    let mut out = Vec::new();
+    if let Ok(entries) = fs::read_dir(dir) {
+        for ent in entries.flatten() {
+            let path = ent.path();
+            if !path.is_file() || !has_ext(&path, &["css"]) {
+                continue;
+            }
+            let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            let Ok(safe) = sanitize_theme_id(stem) else {
+                continue;
+            };
+            out.push(theme_meta(&safe, &path));
+        }
+    }
+    out.sort_by_key(|m| m.name.to_lowercase());
+    Ok(out)
+}
+
+fn themes_read_in_dir(dir: &Path, id: &str) -> Result<String, String> {
+    let path = theme_file_in_dir(dir, id)?;
+    let meta = fs::metadata(&path).map_err(|_| "主题文件不存在".to_string())?;
+    if meta.len() > THEME_CSS_MAX_BYTES {
+        return Err("主题文件超过 512 KB 上限".into());
+    }
+    fs::read_to_string(&path).map_err(|e| format!("读取主题失败: {e}"))
+}
+
+fn themes_import_to_dir(dir: &Path, src: &Path) -> Result<CustomThemeMeta, String> {
+    if !src.is_file() {
+        return Err("源文件不存在".into());
+    }
+    if !has_ext(&src, &["css"]) {
+        return Err("仅支持导入 .css 文件".into());
+    }
+    let meta = fs::metadata(&src).map_err(|e| format!("读取源文件失败: {e}"))?;
+    if meta.len() > THEME_CSS_MAX_BYTES {
+        return Err("主题文件超过 512 KB 上限".into());
+    }
+    let stem = src
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .ok_or_else(|| "无法解析主题文件名".to_string())?;
+    let id = sanitize_theme_id(stem)?;
+    let dest = theme_file_in_dir(dir, &id)?;
+    fs::copy(src, &dest).map_err(|e| format!("复制主题失败: {e}"))?;
+    Ok(theme_meta(&id, &dest))
+}
+
+/// 新建示例模板；已存在时绝不覆盖用户修改
+fn themes_create_template_in_dir(dir: &Path) -> Result<CustomThemeMeta, String> {
+    let id = "custom-template";
+    let path = theme_file_in_dir(dir, id)?;
+    if !path.exists() {
+        let template = r##"/* Blue Editor 自定义 CSS 主题示例
+   保存到本机应用数据目录 themes/ 下即可在设置中心选用。
+   下列变量会覆盖当前基础皮肤；只写需要的项也可以。 */
+:root {
+  --ui-bg: #ffffff;
+  --ui-panel: #f7f8fa;
+  --ui-card: #ffffff;
+  --ui-border: #e8ecf1;
+  --ui-text: #181d27;
+  --ui-text2: #535862;
+  --ui-accent: #1f7a5c;
+  --ui-code-bg: #f6f8fb;
+  --font-body: "PingFang SC", "Microsoft YaHei", sans-serif;
+}
+
+/* 正文区排版：例如更宽松的行距与字距 */
+.ProseMirror {
+  line-height: 1.85;
+  letter-spacing: 0.01em;
+}
+"##;
+        fs::write(&path, template).map_err(|e| format!("写入示例主题失败: {e}"))?;
+    }
+    Ok(theme_meta(id, &path))
+}
+
+#[tauri::command]
+fn themes_list(app: tauri::AppHandle) -> Result<Vec<CustomThemeMeta>, String> {
+    themes_list_in_dir(&themes_dir(&app)?)
+}
+
+#[tauri::command]
+fn themes_read(app: tauri::AppHandle, id: String) -> Result<String, String> {
+    themes_read_in_dir(&themes_dir(&app)?, &id)
+}
+
+#[tauri::command]
+fn themes_import(app: tauri::AppHandle, src_path: String) -> Result<CustomThemeMeta, String> {
+    themes_import_to_dir(&themes_dir(&app)?, &PathBuf::from(src_path))
+}
+
+#[tauri::command]
+fn themes_create_template(app: tauri::AppHandle) -> Result<CustomThemeMeta, String> {
+    themes_create_template_in_dir(&themes_dir(&app)?)
+}
+
+#[tauri::command]
+fn themes_open_dir(app: tauri::AppHandle) -> Result<String, String> {
+    let dir = themes_dir(&app)?;
+    let target = dir.to_string_lossy().to_string();
+    app.opener()
+        .open_path(target.clone(), None::<&str>)
+        .map_err(|e| format!("打开主题目录失败: {e}"))?;
+    Ok(target)
+}
+
 /// 可选 AI 写作副驾：仅在用户主动调用且已配置端点时发请求，默认完全离线
 #[tauri::command]
 fn ai_complete(
@@ -1440,6 +1610,11 @@ pub fn run() {
             draft_list,
             settings_get,
             settings_set,
+            themes_list,
+            themes_read,
+            themes_import,
+            themes_create_template,
+            themes_open_dir,
             ai_complete,
             export_pdf,
             get_app_version,
@@ -1482,6 +1657,157 @@ pub fn run() {
         #[cfg(not(target_os = "macos"))]
         let _ = (app_handle, event);
     });
+}
+
+#[cfg(test)]
+mod theme_tests {
+    use super::{
+        sanitize_theme_id, themes_create_template_in_dir, themes_import_to_dir,
+        themes_list_in_dir, themes_read_in_dir, THEME_CSS_MAX_BYTES,
+    };
+    use std::fs;
+    use std::path::{Path, PathBuf};
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+
+    /// 每个测试独占的临时目录，Drop 时自动删除，避免污染系统 tmp
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new() -> Self {
+            let n = SEQ.fetch_add(1, Ordering::Relaxed);
+            let path = std::env::temp_dir().join(format!(
+                "blue-editor-theme-test-{}-{}-{}",
+                std::process::id(),
+                super::now_ms(),
+                n
+            ));
+            fs::create_dir_all(&path).unwrap();
+            TempDir(path)
+        }
+
+        fn path(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn rejects_traversal_and_illegal_names() {
+        assert!(sanitize_theme_id("../etc/passwd").is_err());
+        assert!(sanitize_theme_id("..\\evil").is_err());
+        assert!(sanitize_theme_id("a:b").is_err());
+        assert!(sanitize_theme_id("a*b?c").is_err());
+        assert!(sanitize_theme_id("a|b").is_err());
+        assert!(sanitize_theme_id("a<b>c").is_err());
+    }
+
+    #[test]
+    fn rejects_empty_dot_and_control_chars() {
+        assert!(sanitize_theme_id("").is_err());
+        assert!(sanitize_theme_id("   ").is_err());
+        assert!(sanitize_theme_id(".").is_err());
+        assert!(sanitize_theme_id("..").is_err());
+        assert!(sanitize_theme_id("a\u{0007}b").is_err());
+    }
+
+    #[test]
+    fn trims_and_strips_css_suffix() {
+        assert_eq!(sanitize_theme_id("  my-theme.css  ").unwrap(), "my-theme");
+        assert_eq!(sanitize_theme_id("MY-THEME.CSS").unwrap(), "MY-THEME");
+        assert_eq!(sanitize_theme_id("plain").unwrap(), "plain");
+    }
+
+    #[test]
+    fn accepts_chinese_dash_underscore_and_limits_length() {
+        assert_eq!(sanitize_theme_id("水墨_主题-01").unwrap(), "水墨_主题-01");
+        assert!(sanitize_theme_id(&"字".repeat(64)).is_ok());
+        assert!(sanitize_theme_id(&"字".repeat(65)).is_err());
+    }
+
+    #[test]
+    fn create_template_keeps_user_edits() {
+        let dir = TempDir::new();
+        let meta = themes_create_template_in_dir(dir.path()).unwrap();
+        assert_eq!(meta.id, "custom-template");
+        assert!(meta.size > 0);
+
+        let file = dir.path().join("custom-template.css");
+        let template = fs::read_to_string(&file).unwrap();
+        assert!(template.contains("--ui-accent"));
+        assert!(template.contains(".ProseMirror"));
+
+        let edited = ":root { --ui-accent: #123456; }\n";
+        fs::write(&file, edited).unwrap();
+        themes_create_template_in_dir(dir.path()).unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), edited);
+    }
+
+    #[test]
+    fn list_returns_only_css_files() {
+        let dir = TempDir::new();
+        fs::write(dir.path().join("alpha.css"), ":root {}").unwrap();
+        fs::write(dir.path().join("beta.CSS"), ":root {}").unwrap();
+        fs::write(dir.path().join("note.txt"), "ignored").unwrap();
+        fs::create_dir_all(dir.path().join("sub")).unwrap();
+        fs::write(dir.path().join("sub").join("nested.css"), ":root {}").unwrap();
+
+        let list = themes_list_in_dir(dir.path()).unwrap();
+        let ids: Vec<_> = list.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(ids, vec!["alpha", "beta"]);
+        assert!(list.iter().all(|m| m.size > 0));
+    }
+
+    #[test]
+    fn read_returns_content_and_rejects_oversized_css() {
+        let dir = TempDir::new();
+        fs::write(dir.path().join("plain.css"), ":root { --ui-accent: #123456; }").unwrap();
+        assert_eq!(
+            themes_read_in_dir(dir.path(), "plain").unwrap(),
+            ":root { --ui-accent: #123456; }"
+        );
+
+        let big = dir.path().join("big.css");
+        fs::write(&big, vec![b'a'; (THEME_CSS_MAX_BYTES + 1) as usize]).unwrap();
+        let err = themes_read_in_dir(dir.path(), "big").unwrap_err();
+        assert!(err.contains("512 KB"), "unexpected error: {err}");
+    }
+
+    #[test]
+    fn import_copies_css_and_rejects_invalid_sources() {
+        let dir = TempDir::new();
+        let incoming = dir.path().join("incoming");
+        fs::create_dir_all(&incoming).unwrap();
+
+        let src = incoming.join("imported.css");
+        fs::write(&src, ":root { --ui-accent: #abcdef; }").unwrap();
+        let meta = themes_import_to_dir(dir.path(), &src).unwrap();
+        assert_eq!(meta.id, "imported");
+        assert_eq!(
+            fs::read_to_string(dir.path().join("imported.css")).unwrap(),
+            ":root { --ui-accent: #abcdef; }"
+        );
+
+        let txt = incoming.join("note.txt");
+        fs::write(&txt, "not css").unwrap();
+        assert!(themes_import_to_dir(dir.path(), &txt).is_err());
+
+        let big = incoming.join("huge.css");
+        fs::write(&big, vec![b'a'; (THEME_CSS_MAX_BYTES + 1) as usize]).unwrap();
+        let err = match themes_import_to_dir(dir.path(), &big) {
+            Ok(_) => panic!("oversized theme should be rejected"),
+            Err(err) => err,
+        };
+        assert!(err.contains("512 KB"), "unexpected error: {err}");
+
+        assert!(themes_import_to_dir(dir.path(), &incoming.join("missing.css")).is_err());
+    }
 }
 
 #[cfg(test)]
