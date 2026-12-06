@@ -8,6 +8,7 @@ import { DOMSerializer } from '@tiptap/pm/model';
 import { common, createLowlight } from 'lowlight';
 import katex from 'katex';
 import { resolveImageDisplaySrc } from '../services/bridge';
+import { decodeRawHtmlB64, renderRawHtmlPreview } from '../services/markdown';
 
 export const lowlight = createLowlight(common);
 
@@ -397,6 +398,218 @@ export const ResizableImage = Image.extend<ImageOptions & { getDocPath?: () => s
           if (updatedNode.type.name !== 'image') return false;
           currentNode = updatedNode;
           applySrc(updatedNode);
+          return true;
+        },
+      };
+    };
+  },
+});
+
+export interface RawHtmlBlockOptions {
+  getDocPath?: () => string | null;
+  onOpenLink?: (href: string) => void;
+}
+
+/** 安全内嵌 HTML 块：默认渲染白名单预览，悬停可切到源码编辑，原始 HTML 无损回写 */
+export const RawHtmlBlock = Node.create<RawHtmlBlockOptions>({
+  name: 'rawHtmlBlock',
+  group: 'block',
+  atom: true,
+  selectable: true,
+  isolating: true,
+
+  addOptions() {
+    return {
+      getDocPath: () => null,
+      onOpenLink: () => {},
+    };
+  },
+
+  addAttributes() {
+    return {
+      raw: {
+        default: '',
+        parseHTML: (el: HTMLElement) => {
+          const b64 = el.getAttribute('data-raw-b64');
+          if (b64) return decodeRawHtmlB64(b64);
+          return el.getAttribute('data-raw') || '';
+        },
+        renderHTML: (attrs: Record<string, unknown>) => ({ 'data-raw': attrs.raw ?? '' }),
+      },
+    };
+  },
+
+  parseHTML() {
+    return [{ tag: 'div[data-type="raw-html-block"]' }];
+  },
+
+  renderHTML({ HTMLAttributes }) {
+    return ['div', mergeAttributes(HTMLAttributes, {
+      'data-type': 'raw-html-block',
+      class: 'raw-html-block',
+    })];
+  },
+
+  addNodeView() {
+    const nodeOptions = this.options;
+    return ({ node, editor, getPos }) => {
+      let currentNode = node;
+
+      const dom = document.createElement('div');
+      dom.className = 'raw-html-block';
+      dom.dataset.type = 'raw-html-block';
+      dom.contentEditable = 'false';
+
+      const preview = document.createElement('div');
+      preview.className = 'raw-html-block-preview';
+
+      const editBtn = document.createElement('button');
+      editBtn.type = 'button';
+      editBtn.className = 'raw-html-edit-btn';
+      editBtn.textContent = 'HTML';
+      editBtn.title = '编辑 HTML 源码';
+
+      const editWrap = document.createElement('div');
+      editWrap.className = 'raw-html-editor';
+      editWrap.hidden = true;
+
+      const textarea = document.createElement('textarea');
+      textarea.className = 'raw-html-source';
+      textarea.spellcheck = false;
+      textarea.setAttribute('aria-label', 'HTML 源码');
+
+      const actions = document.createElement('div');
+      actions.className = 'raw-html-actions';
+      const saveBtn = document.createElement('button');
+      saveBtn.type = 'button';
+      saveBtn.className = 'raw-html-save';
+      saveBtn.textContent = '完成';
+      const cancelBtn = document.createElement('button');
+      cancelBtn.type = 'button';
+      cancelBtn.className = 'raw-html-cancel';
+      cancelBtn.textContent = '取消';
+      actions.append(saveBtn, cancelBtn);
+      editWrap.append(textarea, actions);
+      dom.append(preview, editBtn, editWrap);
+
+      const renderPreview = () => {
+        const raw = String(currentNode.attrs.raw || '');
+        preview.innerHTML = renderRawHtmlPreview(raw, (src) =>
+          resolveImageDisplaySrc(src, nodeOptions.getDocPath?.() ?? null)
+        );
+        // 纯不可见锚点不留大空白，方便阅读又保留锚点能力
+        dom.classList.toggle('is-anchor-only', /^(?:\s*<a\b[^>]*>\s*<\/a>\s*)+$/i.test(raw));
+      };
+      renderPreview();
+
+      const enterEdit = () => {
+        textarea.value = String(currentNode.attrs.raw || '');
+        dom.classList.add('is-editing');
+        editWrap.hidden = false;
+        preview.hidden = true;
+        editBtn.hidden = true;
+        textarea.focus();
+      };
+
+      const exitEdit = () => {
+        dom.classList.remove('is-editing');
+        editWrap.hidden = true;
+        preview.hidden = false;
+        editBtn.hidden = false;
+        renderPreview();
+      };
+
+      const save = () => {
+        const pos = typeof getPos === 'function' ? getPos() : null;
+        if (pos === null) return;
+        editor.view.dispatch(
+          editor.state.tr.setNodeMarkup(pos, undefined, { ...currentNode.attrs, raw: textarea.value })
+        );
+        exitEdit();
+      };
+
+      editBtn.addEventListener('mousedown', (e) => e.preventDefault());
+      editBtn.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        enterEdit();
+      });
+      saveBtn.addEventListener('mousedown', (e) => e.preventDefault());
+      saveBtn.addEventListener('click', (e) => {
+        e.preventDefault();
+        save();
+      });
+      cancelBtn.addEventListener('mousedown', (e) => e.preventDefault());
+      cancelBtn.addEventListener('click', (e) => {
+        e.preventDefault();
+        exitEdit();
+      });
+      textarea.addEventListener('keydown', (e) => {
+        e.stopPropagation();
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          exitEdit();
+        } else if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+          e.preventDefault();
+          save();
+        }
+      });
+
+      const scrollToAnchor = (id: string) => {
+        let decoded = id;
+        try {
+          decoded = decodeURIComponent(id);
+        } catch {
+          decoded = id;
+        }
+        let target: HTMLElement | null = null;
+        try {
+          target = editor.view.dom.querySelector(`#${CSS.escape(decoded)}`) as HTMLElement | null;
+        } catch {
+          target = null;
+        }
+        if (!target) target = document.getElementById(decoded);
+        if (!target) {
+          const headings = [...editor.view.dom.querySelectorAll<HTMLElement>('h1,h2,h3,h4,h5,h6')];
+          target = headings.find((h) => (h.textContent || '').trim() === decoded) || null;
+        }
+        target?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      };
+
+      // details/summary 保留原生点击展开；其余链接点击交给系统浏览器或文内锚点
+      preview.addEventListener('mousedown', (e) => {
+        if ((e.target as HTMLElement | null)?.closest('summary')) e.stopPropagation();
+      });
+      preview.addEventListener('click', (e) => {
+        const target = e.target as HTMLElement | null;
+        if (target?.closest('summary')) {
+          e.stopPropagation();
+          return;
+        }
+        const anchor = target?.closest('a');
+        const href = anchor?.getAttribute('href') || '';
+        if (!href) return;
+        e.preventDefault();
+        e.stopPropagation();
+        if (href.startsWith('#')) {
+          scrollToAnchor(href.slice(1));
+        } else if (/^(https?:\/\/|mailto:)/i.test(href)) {
+          nodeOptions.onOpenLink?.(href);
+        }
+      });
+
+      return {
+        dom,
+        // 源码编辑态与内部交互控件（summary / 链接 / 按钮）完全交给原生 DOM，避免被 ProseMirror 与剪贴板插件抢事件
+        stopEvent: (event) =>
+          dom.classList.contains('is-editing') ||
+          !!(event.target as HTMLElement | null)?.closest('summary, a, .raw-html-edit-btn, .raw-html-editor'),
+        ignoreMutation: () => true,
+        update(updatedNode) {
+          if (updatedNode.type.name !== 'rawHtmlBlock') return false;
+          currentNode = updatedNode;
+          if (dom.classList.contains('is-editing')) return true;
+          renderPreview();
           return true;
         },
       };

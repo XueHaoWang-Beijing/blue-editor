@@ -17,6 +17,7 @@ import {
   EnhancedCodeBlock,
   MathBlock,
   MathInline,
+  RawHtmlBlock,
   ResizableImage,
   SmartClipboard,
 } from './extensions';
@@ -168,6 +169,10 @@ export function createBlueEditor(opts: EditorHostOptions) {
       }),
       MathInline,
       MathBlock,
+      RawHtmlBlock.configure({
+        getDocPath: opts.getDocPath,
+        onOpenLink: opts.onOpenLink,
+      }),
       Callout,
       SmartClipboard,
     ],

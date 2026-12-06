@@ -2,12 +2,17 @@
 
 import MarkdownIt from 'markdown-it';
 import type { JSONContent } from '@tiptap/core';
+import { sanitizeSafeHtml } from './htmlSanitizer';
 
-const mdParser = new MarkdownIt({
-  html: false,
+const mdHtmlParser = new MarkdownIt({
+  html: true,
   linkify: false,
   breaks: false,
 });
+
+interface RenderEnv {
+  rawHtmlBlocks: string[];
+}
 
 function escapeAttr(s: string): string {
   return s
@@ -15,6 +20,47 @@ function escapeAttr(s: string): string {
     .replace(/"/g, '&quot;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;');
+}
+
+/** UTF-8 安全的 base64 编码，保证换行、引号、尖括号在 HTML 属性里 100% 无损 */
+export function encodeRawHtml(raw: string): string {
+  const bytes = new TextEncoder().encode(raw);
+  let bin = '';
+  for (const b of bytes) bin += String.fromCharCode(b);
+  return btoa(bin);
+}
+
+export function decodeRawHtmlB64(value: string): string {
+  try {
+    const bin = atob(value);
+    const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
+    return new TextDecoder().decode(bytes);
+  } catch {
+    return '';
+  }
+}
+
+function rawBlockMarker(raw: string): string {
+  return `<div data-type="raw-html-block" data-raw-b64="${encodeRawHtml(raw)}"></div>`;
+}
+
+// 块级 HTML 走 raw 块；行内 HTML 除 <br> 外一律安全转义，避免吞字与 XSS
+mdHtmlParser.renderer.rules.html_block = (tokens, idx, _options, env) => {
+  const raw = tokens[idx].content || '';
+  if (!raw.trim()) return '';
+  const list = (env as RenderEnv | undefined)?.rawHtmlBlocks;
+  if (list) list.push(raw);
+  return rawBlockMarker(raw);
+};
+
+mdHtmlParser.renderer.rules.html_inline = (tokens, idx) => {
+  const raw = tokens[idx].content || '';
+  if (/^<br\s*\/?>$/i.test(raw.trim())) return '<br>';
+  return mdHtmlParser.utils.escapeHtml(raw);
+};
+
+function restoreCodeSlots(text: string, codeSlots: string[]): string {
+  return text.replace(/@@BLUE_CODE_(\d+)@@/g, (_m, idx) => codeSlots[Number(idx)] ?? '');
 }
 
 function backtickFence(text: string, minLen: number): string {
@@ -26,10 +72,10 @@ function backtickFence(text: string, minLen: number): string {
 }
 
 /**
- * 将 Markdown 转为 TipTap 可直接挂载的语义 HTML
- * 支持：GFM 表格、任务列表、行内/块级数学公式、Callout 提示框、语言代码块
+ * Markdown 公共渲染管线：提取 raw HTML 块，再用带 html:true 的 markdown-it 解析
+ * 数学公式是否转成自定义节点由 mathToNodes 控制，纯净预览保持一致的历史行为
  */
-export function markdownToEditorHtml(markdown: string): string {
+function renderMarkdownCore(markdown: string, mathToNodes: boolean): string {
   const norm = markdown.replace(/\r\n/g, '\n');
 
   // 1. 先提取代码块与行内代码，保护其中的 $ 不被误识别为数学公式
@@ -43,25 +89,36 @@ export function markdownToEditorHtml(markdown: string): string {
     .replace(/(^|\n)(`{3,}|~{3,})[^\n]*\n[\s\S]*?\n\2(?=\n|$)/g, stashCode)
     .replace(/`+[^`\n]+`+/g, stashCode);
 
-  // 2. 提取块级公式 $$...$$ 与行内公式 $...$
+  // 2. 步骤 A：代码保护之后，提取成对块级 <details> 与独立空锚点
+  const rawHtmlBlocks: string[] = [];
+  const stashRaw = (m: string) => {
+    rawHtmlBlocks.push(restoreCodeSlots(m, codeSlots));
+    return `\n\n@@BLUE_HTML_BLOCK_${rawHtmlBlocks.length - 1}@@\n\n`;
+  };
+  pre = pre.replace(/<details\b[^>]*>[\s\S]*?<\/details>/gi, stashRaw);
+  // 单独的 <a id="..."></a> 会被 markdown-it 当行内 HTML，这里升级成轻量 raw 块
+  pre = pre.replace(/^[ \t]*<a\b[^>]*>\s*<\/a>[ \t]*$/gim, stashRaw);
+
+  // 3. 提取块级公式 $$...$$ 与行内公式 $...$
   const mathBlocks: string[] = [];
-  pre = pre.replace(/(?:^|\n)\$\$\s*\n([\s\S]*?)\n\$\$(?=\n|$)/g, (_m, expr: string) => {
-    mathBlocks.push(expr.trim());
-    return `\n\n@@BLUE_MATH_BLOCK_${mathBlocks.length - 1}@@\n\n`;
-  });
-
   const mathInlines: string[] = [];
-  pre = pre.replace(/(?<!\\)\$(?!\s)([^\n$]+?)(?<!\s)\$/g, (_m, expr: string) => {
-    mathInlines.push(expr.trim());
-    return `@@BLUE_MATH_INLINE_${mathInlines.length - 1}@@`;
-  });
+  if (mathToNodes) {
+    pre = pre.replace(/(?:^|\n)\$\$\s*\n([\s\S]*?)\n\$\$(?=\n|$)/g, (_m, expr: string) => {
+      mathBlocks.push(expr.trim());
+      return `\n\n@@BLUE_MATH_BLOCK_${mathBlocks.length - 1}@@\n\n`;
+    });
+    pre = pre.replace(/(?<!\\)\$(?!\s)([^\n$]+?)(?<!\s)\$/g, (_m, expr: string) => {
+      mathInlines.push(expr.trim());
+      return `@@BLUE_MATH_INLINE_${mathInlines.length - 1}@@`;
+    });
+  }
 
-  // 3. 还原受保护的代码，交给 markdown-it 解析
-  pre = pre.replace(/@@BLUE_CODE_(\d+)@@/g, (_m, idx) => codeSlots[Number(idx)]);
+  // 4. 还原受保护的代码，交给带 white-list HTML 规则的 markdown-it 解析
+  pre = restoreCodeSlots(pre, codeSlots);
+  const env: RenderEnv = { rawHtmlBlocks };
+  let html = mdHtmlParser.render(pre, env);
 
-  let html = mdParser.render(pre);
-
-  // 4. 替换数学公式占位符为自定义节点 HTML
+  // 5. 替换数学公式占位符为自定义节点 HTML
   html = html.replace(/<p>@@BLUE_MATH_BLOCK_(\d+)@@<\/p>/g, (_m, idx) => {
     const latex = mathBlocks[Number(idx)] || '';
     return `<div data-type="math-block" data-latex="${escapeAttr(latex)}"></div>`;
@@ -75,7 +132,25 @@ export function markdownToEditorHtml(markdown: string): string {
     return `<span data-type="math-inline" data-latex="${escapeAttr(latex)}"></span>`;
   });
 
-  // 5. DOM 后处理：识别任务列表与 GitHub/Obsidian 风格 Callout
+  // 6. 步骤 C：还原 details / 空锚点占位符
+  html = html.replace(/<p>\s*@@BLUE_HTML_BLOCK_(\d+)@@\s*<\/p>/g, (_m, idx) => {
+    return rawBlockMarker(rawHtmlBlocks[Number(idx)] || '');
+  });
+  html = html.replace(/@@BLUE_HTML_BLOCK_(\d+)@@/g, (_m, idx) => {
+    return rawBlockMarker(rawHtmlBlocks[Number(idx)] || '');
+  });
+
+  return html;
+}
+
+/**
+ * 将 Markdown 转为 TipTap 可直接挂载的语义 HTML
+ * 支持：GFM 表格、任务列表、行内/块级数学公式、Callout 提示框、语言代码块、安全 raw HTML 块
+ */
+export function markdownToEditorHtml(markdown: string): string {
+  const html = renderMarkdownCore(markdown, true);
+
+  // DOM 后处理：识别任务列表与 GitHub/Obsidian 风格 Callout
   const tpl = document.createElement('template');
   tpl.innerHTML = html;
 
@@ -261,6 +336,11 @@ function serializeBlocks(nodes?: JSONContent[], indent = ''): string {
         parts.push(serializeTable(n));
         break;
       }
+      case 'rawHtmlBlock': {
+        // 原始 HTML 块原样回写，保证打开再保存不丢任何一个字符
+        parts.push(String(n.attrs?.raw || '').trimEnd());
+        break;
+      }
       default: {
         if (n.content) parts.push(serializeBlocks(n.content, indent));
       }
@@ -296,7 +376,51 @@ export function editorJsonToMarkdown(doc: JSONContent): string {
   return text ? `${text}\n` : '';
 }
 
+/** 把 raw HTML 渲染成安全预览：details 内部正文先按 Markdown 渲染，再整体过白名单 */
+export function renderRawHtmlPreview(
+  rawHtml: string,
+  resolveImgSrc?: (src: string) => string
+): string {
+  const raw = String(rawHtml || '');
+  const trimmed = raw.trim();
+  const details = trimmed.match(/^<details\b([^>]*)>([\s\S]*)<\/details>$/i);
+  if (details) {
+    const attrs = details[1];
+    const inner = details[2];
+    const summaryMatch = inner.match(/<summary\b[^>]*>([\s\S]*?)<\/summary>/i);
+    const summary = summaryMatch ? summaryMatch[1] : '详情';
+    const bodyMarkdown = summaryMatch ? inner.replace(summaryMatch[0], '') : inner;
+    const bodyHtml = bodyMarkdown.trim()
+      ? markdownToCleanHtml(bodyMarkdown, { resolveImgSrc })
+      : '';
+    const cleaned = sanitizeSafeHtml(
+      `<details${attrs}><summary>${summary}</summary><div class="raw-details-body">${bodyHtml}</div></details>`,
+      { resolveImgSrc }
+    );
+    // 消毒器会剔除 class，这里给自家生成的正文容器补回排版钩子
+    const tpl = document.createElement('template');
+    tpl.innerHTML = cleaned;
+    const body = tpl.content.querySelector('details > div');
+    if (body) body.className = 'raw-details-body';
+    return tpl.innerHTML;
+  }
+  return sanitizeSafeHtml(raw, { resolveImgSrc });
+}
+
 /** 渲染纯净语义 HTML（供多平台发布/分屏预览/导出 HTML 共用） */
-export function markdownToCleanHtml(markdown: string): string {
-  return mdParser.render(markdown.replace(/\r\n/g, '\n'));
+export function markdownToCleanHtml(
+  markdown: string,
+  opts: { resolveImgSrc?: (src: string) => string } = {}
+): string {
+  const html = renderMarkdownCore(markdown, false);
+  const tpl = document.createElement('template');
+  tpl.innerHTML = html;
+  tpl.content.querySelectorAll('div[data-type="raw-html-block"]').forEach((el) => {
+    const b64 = el.getAttribute('data-raw-b64');
+    const raw = b64 ? decodeRawHtmlB64(b64) : el.getAttribute('data-raw') || '';
+    const frag = document.createElement('template');
+    frag.innerHTML = renderRawHtmlPreview(raw, opts.resolveImgSrc);
+    el.replaceWith(frag.content);
+  });
+  return tpl.innerHTML;
 }
