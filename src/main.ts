@@ -2256,6 +2256,12 @@ function bindEvents(): void {
     const dir = await bridge.themesOpenDir();
     showToast(dir);
   });
+  $('btn-about-github-star').addEventListener('click', () => {
+    void bridge.openExternal('https://github.com/betterblueblue/blue-editor');
+  });
+  $('btn-about-github-issue').addEventListener('click', () => {
+    void bridge.openExternal('https://github.com/betterblueblue/blue-editor/issues');
+  });
 
   // 使用说明弹窗：关键词过滤 + 分类标签
   $<HTMLInputElement>('help-filter').addEventListener('input', renderHelpCards);

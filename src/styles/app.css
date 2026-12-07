@@ -2297,6 +2297,12 @@ dialog::backdrop {
   color: var(--ui-text2);
 }
 
+.about-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 .settings-foot {
   justify-content: space-between;
   align-items: center;

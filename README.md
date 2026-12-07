@@ -23,13 +23,15 @@
   <a href="#开发构建">开发构建</a>
 </p>
 
-![Blue Editor 主界面](docs/screenshots/hero-editor.png)
+![Blue Editor 10 秒实机演示：拖拽调宽、换肤与所见即所得排版](docs/screenshots/demo.gif)
 
 ## 核心特性
 
 - **极致轻量，秒开**：约 3.5 MB 安装包，Rust + ProseMirror，完全离线、零遥测，不重复打包浏览器内核。
 - **现代所见即所得**：`/` 斜杠块、表格与选区浮条、`Ctrl+K` 命令面板、`F1` 速查；`Ctrl+滚轮` 字号与版心联动缩放。
+- **自由宽幅与全宽阅读**：侧栏（`180~520px`）与正文版心（`560~1600px`）都能拖拽微调、双击复位，宽表格可一键铺满全宽。
 - **书刊级中文排版**：专注 / 打字机模式；一键中文排版且可 `Ctrl+Z` 整批撤回；莫兰迪细框提示块，北欧 / 宣墨 / 石墨 / 硬蓝四套皮肤。
+- **轻量设置中心与自定义 CSS 主题**：`Ctrl+,` 一键开关顶栏按钮、导入外部 `.css` 主题、实时编写内联 CSS，写坏了按 `Ctrl+Alt+Shift+0` 急救还原。
 - **一稿多发与金句卡片**：微信公众号（外链转脚注）/ 知乎 / 掘金一键复制；2× 高清、4 种风格的金句分享卡片。
 - **零依赖专业导出**：无需 Pandoc / Office，直出 Word `.docx`、单文件 HTML 与无页眉页脚静默 PDF。
 - **本地安全与版本时光机**：Rust 毫秒级全文搜索、自动草稿、最多 100 份历史快照红绿 Diff 恢复、应用内在线更新。
@@ -37,6 +39,9 @@
 ## 界面预览
 
 <table>
+  <tr>
+    <td colspan="2" align="center"><img src="docs/screenshots/hero-editor.png" alt="北欧浅色主界面"><br><sub>北欧浅色 · 所见即所得</sub></td>
+  </tr>
   <tr>
     <td width="50%" align="center"><img src="docs/screenshots/dark-split.png" alt="石墨暗色与左右分屏"><br><sub>石墨暗色 · 左右实时对照</sub></td>
     <td width="50%" align="center"><img src="docs/screenshots/publish-workbench.png" alt="一稿多发与导出工作台"><br><sub>一稿多发 · 免依赖导出</sub></td>
@@ -49,14 +54,32 @@
 
 ## 下载与安装
 
-前往 [GitHub Releases](https://github.com/betterblueblue/blue-editor/releases/latest) 下载最新版本。
+### 包管理器一键安装（推荐）
+
+**macOS（Homebrew）**
+
+```bash
+brew tap betterblueblue/tap
+brew install --cask --no-quarantine blue-editor
+```
+
+**Windows（Scoop）**
+
+```powershell
+scoop bucket add betterblueblue https://github.com/betterblueblue/scoop-bucket
+scoop install betterblueblue/blue-editor
+```
+
+### 手动下载安装包
+
+前往 [GitHub Releases](https://github.com/betterblueblue/blue-editor/releases/latest) 下载最新版本：
 
 | 平台 | 安装包 |
 | --- | --- |
 | Windows x64 | NSIS 安装包 · 免安装绿色版 `.exe` |
 | macOS | Apple Silicon `.dmg` · Intel `.dmg` |
 
-macOS 首次打开若提示「已损坏」或「无法验证开发者」，在终端执行 `xattr -cr "/Applications/Blue Editor.app"` 即可。
+> macOS 手动安装首次打开若提示「已损坏」或「无法验证开发者」，在终端执行 `xattr -cr "/Applications/Blue Editor.app"` 即可；通过上方 `brew --no-quarantine` 安装可直接跳过该步骤。
 
 ## 常用快捷键
 
