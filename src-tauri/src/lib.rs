@@ -324,6 +324,42 @@ mod semver_tests {
     }
 }
 
+#[cfg(test)]
+mod window_chrome_tests {
+    use super::{rgb_to_colorref, skin_default_chrome};
+
+    #[test]
+    fn colorref_keeps_bgr_byte_order() {
+        // COLORREF = 0x00BBGGRR：R 在最低字节，绝不与 B 颠倒
+        assert_eq!(rgb_to_colorref(0x12, 0x34, 0x56), 0x0056_3412);
+        assert_eq!(rgb_to_colorref(255, 0, 0), 0x0000_00FF);
+        assert_eq!(rgb_to_colorref(0, 255, 0), 0x0000_FF00);
+        assert_eq!(rgb_to_colorref(0, 0, 255), 0x00FF_0000);
+    }
+
+    #[test]
+    fn skin_chrome_matches_builtin_themes() {
+        assert_eq!(
+            skin_default_chrome("nordic"),
+            ([0xf7, 0xf8, 0xfa], [0x18, 0x1d, 0x27], false)
+        );
+        assert_eq!(
+            skin_default_chrome("zen"),
+            ([0xee, 0xe8, 0xda], [0x24, 0x29, 0x24], false)
+        );
+        assert_eq!(
+            skin_default_chrome("graphite"),
+            ([0x17, 0x1a, 0x20], [0xec, 0xee, 0xf2], true)
+        );
+        assert_eq!(
+            skin_default_chrome("swiss"),
+            ([0xf1, 0xf3, 0xf7], [0x00, 0x00, 0x00], false)
+        );
+        // 未知皮肤回退北欧
+        assert_eq!(skin_default_chrome("unknown"), skin_default_chrome("nordic"));
+    }
+}
+
 // ---------- 版本快照内部逻辑 ----------
 
 fn save_history_snapshot(app: &tauri::AppHandle, doc_path: &str, content: &str) {
@@ -814,6 +850,98 @@ fn settings_set(app: tauri::AppHandle, patch: serde_json::Value) -> Result<(), S
     }
     let json = serde_json::to_string_pretty(&cur).map_err(|e| e.to_string())?;
     fs::write(f, json).map_err(|e| e.to_string())
+}
+
+// ---------- 原生窗口标题栏与皮肤同步 ----------
+
+/// sRGB 字节还原为 Windows GDI COLORREF（0x00BBGGRR），DWM 标题栏颜色必需该字节序
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn rgb_to_colorref(r: u8, g: u8, b: u8) -> u32 {
+    (u32::from(b) << 16) | (u32::from(g) << 8) | u32::from(r)
+}
+
+/// 内置四套皮肤的 #topbar 默认底色 / 文字色与深浅标记，需与 src/styles/themes.css 保持一致
+fn skin_default_chrome(skin: &str) -> ([u8; 3], [u8; 3], bool) {
+    match skin {
+        // 宣墨：--ui-panel #eee8da / --ui-text #242924
+        "zen" => ([0xee, 0xe8, 0xda], [0x24, 0x29, 0x24], false),
+        // 石墨：--ui-panel #171a20 / --ui-text #eceef2
+        "graphite" => ([0x17, 0x1a, 0x20], [0xec, 0xee, 0xf2], true),
+        // 硬蓝：--ui-panel #f1f3f7 / --ui-text #000000
+        "swiss" => ([0xf1, 0xf3, 0xf7], [0x00, 0x00, 0x00], false),
+        // 北欧及未知值：:root 的 --ui-panel #f7f8fa / --ui-text #181d27
+        _ => ([0xf7, 0xf8, 0xfa], [0x18, 0x1d, 0x27], false),
+    }
+}
+
+#[cfg(target_os = "windows")]
+#[link(name = "dwmapi")]
+extern "system" {
+    fn DwmSetWindowAttribute(
+        hwnd: *mut core::ffi::c_void,
+        dwattribute: u32,
+        pvattribute: *const core::ffi::c_void,
+        cbattribute: u32,
+    ) -> i32;
+}
+
+/// 把皮肤颜色刷到原生窗口：深浅主题按钮、窗口兜底底色，Windows 再精修标题栏
+fn apply_window_chrome(window: &tauri::WebviewWindow, bg: [u8; 3], text: [u8; 3], is_dark: bool) {
+    // 跨平台：Windows 与 macOS 都能据此切换深/浅色标题栏按钮
+    let _ = window.set_theme(Some(if is_dark {
+        tauri::Theme::Dark
+    } else {
+        tauri::Theme::Light
+    }));
+    // 防窗口缩放 / 启动瞬间露白
+    let _ = window.set_background_color(Some(tauri::window::Color(bg[0], bg[1], bg[2], 255)));
+
+    #[cfg(target_os = "windows")]
+    {
+        const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
+        const DWMWA_CAPTION_COLOR: u32 = 35;
+        const DWMWA_TEXT_COLOR: u32 = 36;
+        if let Ok(hwnd) = window.hwnd() {
+            let dark: i32 = if is_dark { 1 } else { 0 };
+            let caption = rgb_to_colorref(bg[0], bg[1], bg[2]);
+            let text_color = rgb_to_colorref(text[0], text[1], text[2]);
+            // Win10 不支持 35/36 时返回非 0 HRESULT，静默忽略，绝不打断启动或切肤
+            unsafe {
+                let _ = DwmSetWindowAttribute(
+                    hwnd.0,
+                    DWMWA_USE_IMMERSIVE_DARK_MODE,
+                    &dark as *const i32 as *const core::ffi::c_void,
+                    std::mem::size_of::<i32>() as u32,
+                );
+                let _ = DwmSetWindowAttribute(
+                    hwnd.0,
+                    DWMWA_CAPTION_COLOR,
+                    &caption as *const u32 as *const core::ffi::c_void,
+                    std::mem::size_of::<u32>() as u32,
+                );
+                let _ = DwmSetWindowAttribute(
+                    hwnd.0,
+                    DWMWA_TEXT_COLOR,
+                    &text_color as *const u32 as *const core::ffi::c_void,
+                    std::mem::size_of::<u32>() as u32,
+                );
+            }
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    let _ = text;
+}
+
+/// 前端实时采样后回传，把标题栏与当前皮肤 / 自定义 CSS 对齐
+#[tauri::command]
+fn sync_window_chrome(
+    window: tauri::WebviewWindow,
+    bg: [u8; 3],
+    text: [u8; 3],
+    is_dark: bool,
+) -> Result<(), String> {
+    apply_window_chrome(&window, bg, text, is_dark);
+    Ok(())
 }
 
 // ---------- 自定义 CSS 主题 ----------
@@ -1584,8 +1712,18 @@ pub fn run() {
                 // 仅 macOS 挂载，Windows 保持无传统菜单栏的极简界面
                 app.set_menu(menu)?;
             }
-            #[cfg(not(target_os = "macos"))]
-            let _ = app;
+
+            // 启动首帧即按已保存皮肤刷一次原生标题栏，避免弹出瞬间露出系统强调色
+            if let Some(win) = app.get_webview_window("main") {
+                let skin = settings_file(app.handle())
+                    .ok()
+                    .and_then(|f| fs::read_to_string(f).ok())
+                    .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
+                    .and_then(|v| v.get("skin").and_then(|s| s.as_str()).map(str::to_string))
+                    .unwrap_or_else(|| "nordic".to_string());
+                let (bg, text, is_dark) = skin_default_chrome(&skin);
+                apply_window_chrome(&win, bg, text, is_dark);
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -1610,6 +1748,7 @@ pub fn run() {
             draft_list,
             settings_get,
             settings_set,
+            sync_window_chrome,
             themes_list,
             themes_read,
             themes_import,

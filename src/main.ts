@@ -307,6 +307,95 @@ function syncSettingsSkinCards(): void {
   });
 }
 
+// ---------- 原生窗口标题栏实时同步 ----------
+// 1×1 离屏画布复用，按真实图层顺序合成出 #topbar 肉眼所见的颜色
+const chromeCanvas = document.createElement('canvas');
+chromeCanvas.width = 1;
+chromeCanvas.height = 1;
+const chromeCtx = chromeCanvas.getContext('2d', { willReadFrequently: true });
+let lastChromeSig = '';
+let chromeFrame = 0;
+
+/** 把任意 CSS 颜色画进复用画布，返回该颜色自身的 alpha（0~255） */
+function chromeColorAlpha(color: string): number {
+  if (!chromeCtx) return 0;
+  chromeCtx.clearRect(0, 0, 1, 1);
+  chromeCtx.fillStyle = '#000000';
+  chromeCtx.fillStyle = color;
+  chromeCtx.fillRect(0, 0, 1, 1);
+  return chromeCtx.getImageData(0, 0, 1, 1).data[3];
+}
+
+/** 画一层颜色并读回精确 RGB，用于文字色等单层采样 */
+function chromeColorToRgb(color: string, fallback: [number, number, number]): [number, number, number] {
+  if (!chromeCtx) return fallback;
+  chromeCtx.clearRect(0, 0, 1, 1);
+  chromeCtx.fillStyle = '#000000';
+  chromeCtx.fillStyle = color;
+  chromeCtx.fillRect(0, 0, 1, 1);
+  const d = chromeCtx.getImageData(0, 0, 1, 1).data;
+  return [d[0], d[1], d[2]];
+}
+
+/**
+ * 运行时真实采样顶栏颜色：不认皮肤名，四套内置皮肤、外部 themes/*.css
+ * 与内联自定义 CSS 改出来的颜色都能被如实读回。
+ */
+function sampleWindowChrome(): {
+  bg: [number, number, number];
+  text: [number, number, number];
+  isDark: boolean;
+} {
+  const rootStyle = getComputedStyle(document.documentElement);
+  const topbar = $('topbar');
+  const topbarStyle = topbar ? getComputedStyle(topbar) : null;
+  const panelVar = rootStyle.getPropertyValue('--ui-panel').trim();
+  const textVar = rootStyle.getPropertyValue('--ui-text').trim();
+  let topbarColor = topbarStyle ? topbarStyle.backgroundColor : '';
+
+  // 渐变会令 backgroundColor 完全透明，此时退回 --ui-panel；纯透明仍按图层自然合成
+  const hasGradient = !!topbarStyle && topbarStyle.backgroundImage !== 'none';
+  if (!topbarColor || (hasGradient && chromeColorAlpha(topbarColor) === 0)) {
+    topbarColor = panelVar || topbarColor;
+  }
+
+  let bg: [number, number, number] = [247, 248, 250];
+  if (chromeCtx) {
+    chromeCtx.clearRect(0, 0, 1, 1);
+    // 最底层兜底纯色 → body → #topbar，半透明层自然与下层合成
+    chromeCtx.fillStyle = rootStyle.getPropertyValue('--ui-bg').trim() || '#ffffff';
+    chromeCtx.fillRect(0, 0, 1, 1);
+    chromeCtx.fillStyle = getComputedStyle(document.body).backgroundColor;
+    chromeCtx.fillRect(0, 0, 1, 1);
+    if (topbarColor) {
+      chromeCtx.fillStyle = topbarColor;
+      chromeCtx.fillRect(0, 0, 1, 1);
+    }
+    const d = chromeCtx.getImageData(0, 0, 1, 1).data;
+    bg = [d[0], d[1], d[2]];
+  }
+
+  let textColor = topbarStyle ? topbarStyle.color : '';
+  if (!textColor || chromeColorAlpha(textColor) === 0) textColor = textVar || textColor;
+  const text: [number, number, number] = chromeColorToRgb(textColor, [24, 29, 39]);
+
+  const isDark = 0.299 * bg[0] + 0.587 * bg[1] + 0.114 * bg[2] < 140;
+  return { bg, text, isDark };
+}
+
+/** 合并同一帧内的多次样式变更，颜色签名不变则不重复 IPC */
+function scheduleSyncWindowChrome(): void {
+  if (chromeFrame) return;
+  chromeFrame = requestAnimationFrame(() => {
+    chromeFrame = 0;
+    const { bg, text, isDark } = sampleWindowChrome();
+    const sig = `${bg.join(',')}|${text.join(',')}|${isDark}`;
+    if (sig === lastChromeSig) return;
+    lastChromeSig = sig;
+    void bridge.syncWindowChrome(bg, text, isDark);
+  });
+}
+
 function applySkin(
   skin: AppSettings['skin'] = 'nordic',
   opts: { persist?: boolean; clearCustom?: boolean } = {}
@@ -326,6 +415,7 @@ function applySkin(
   }
   syncSkinSelectValue();
   syncSettingsSkinCards();
+  scheduleSyncWindowChrome();
 }
 
 // ---------- 自定义 CSS 主题注入 ----------
@@ -361,6 +451,7 @@ function setThemeHint(message: string, level: CssCheckLevel = 'ok'): void {
 function setCustomThemeCss(css: string): void {
   if (!css.trim()) {
     removeStyleById('blue-custom-theme-style');
+    scheduleSyncWindowChrome();
     return;
   }
   const el = ensureStyleById('blue-custom-theme-style');
@@ -370,6 +461,7 @@ function setCustomThemeCss(css: string): void {
     document.head.insertBefore(el, inlineCssEl);
   }
   el.textContent = css;
+  scheduleSyncWindowChrome();
 }
 
 function applyCustomCss(css: string, persist = true): void {
@@ -386,6 +478,7 @@ function applyCustomCss(css: string, persist = true): void {
   } else {
     ensureStyleById('blue-custom-css-style').textContent = css;
   }
+  scheduleSyncWindowChrome();
   if (persist) void bridge.settingsSet({ customCss: css });
 }
 
@@ -397,6 +490,7 @@ function clearCustomTheme(persist = true): void {
   syncSkinSelectValue();
   const sel = $<HTMLSelectElement>('set-theme-select');
   if (sel) sel.value = '';
+  scheduleSyncWindowChrome();
 }
 
 async function activateCustomTheme(id: string, persist = true): Promise<boolean> {
@@ -441,6 +535,7 @@ function resetCustomAppearance(): void {
   setThemeHint(DEFAULT_THEME_HINT, 'ok');
   void bridge.settingsSet({ customThemeId: '', customCss: '' });
   syncSkinSelectValue();
+  scheduleSyncWindowChrome();
   showToast('已重置自定义 CSS，恢复默认外观');
 }
 
@@ -2616,6 +2711,8 @@ async function bootstrap(): Promise<void> {
     const ok = await activateCustomTheme(settings.customThemeId, false);
     if (!ok) void bridge.settingsSet({ customThemeId: '' });
   }
+  // 主题恢复完成后再兜底同步一次，覆盖外部主题与内联 CSS 的组合结果
+  scheduleSyncWindowChrome();
   if (settings.sidebar === false) toggleSidebar(false);
   if (settings.focusMode) setFocusMode(true);
   if (settings.typewriterMode) setTypewriterMode(true);
@@ -2678,6 +2775,7 @@ async function bootstrap(): Promise<void> {
     openHelpDialog,
     openUpdateDialog,
     runCnTypography,
+    sampleWindowChrome,
     getMarkdown: getCurrentMarkdown,
     benchmarkLoad: (md: string) => blueEd.setMarkdown(md),
     benchmarkSerialize: () => {

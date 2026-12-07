@@ -327,6 +327,20 @@ export const bridge = {
     await invoke('settings_set', { patch });
   },
 
+  /** 把实时采样到的顶栏底色 / 文字色同步到原生窗口；非 Tauri 环境静默跳过 */
+  async syncWindowChrome(
+    bg: [number, number, number],
+    text: [number, number, number],
+    isDark: boolean
+  ): Promise<void> {
+    if (!isTauri()) return;
+    try {
+      await invoke('sync_window_chrome', { bg, text, isDark });
+    } catch {
+      // 标题栏着色失败不影响编辑，吞掉非致命异常
+    }
+  },
+
   async themesList(): Promise<CustomThemeMeta[]> {
     if (!isTauri()) return localThemeMetas();
     return invoke<CustomThemeMeta[]>('themes_list');
@@ -423,7 +437,7 @@ export const bridge = {
 
   /** 当前应用版本（来自 Rust Cargo.toml） */
   async getAppVersion(): Promise<string> {
-    if (!isTauri()) return '1.0.6';
+    if (!isTauri()) return '1.0.7';
     return invoke<string>('get_app_version');
   },
 
