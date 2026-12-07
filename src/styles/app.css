@@ -235,13 +235,46 @@ html, body {
 }
 
 #sidebar {
-  width: 248px;
+  width: clamp(180px, var(--sidebar-width, 248px), 45vw);
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
   background: var(--ui-panel);
   border-right: 1px solid var(--ui-border);
   user-select: none;
+}
+
+/* 侧栏拖拽手柄：负边距叠在边框上，不额外占用布局宽度 */
+.sidebar-resizer {
+  position: relative;
+  z-index: 6;
+  flex: 0 0 6px;
+  width: 6px;
+  margin: 0 -3px;
+  cursor: col-resize;
+  background: transparent;
+}
+
+.sidebar-resizer::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 2px;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--ui-accent);
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+
+.sidebar-resizer:hover::after,
+.sidebar-resizer.dragging::after {
+  opacity: 0.75;
+}
+
+#sidebar.hidden + #sidebar-resizer {
+  display: none;
 }
 
 .sidebar-tabs {
@@ -450,6 +483,7 @@ html, body {
 }
 
 .editor-canvas {
+  position: relative;
   width: 100%;
   /* 版心随字号自适应：默认 15.5px 精确锁定 780px，保持原有排版零变化；
      缩小字号时由 max() 兜底不缩成细条；放大时每 1px 字号撑开 68px 版心，
@@ -457,8 +491,76 @@ html, body {
      示例：20px→1086px、24px→1358px、28px→1630px、32px→1902px；
      width:100% 保证小屏自动受限于容器，绝不产生横向滚动条。
      刻意不加 transition，避免与瞬时变化的 font-size 产生慢半拍撕裂感。 */
-  max-width: max(780px, calc(780px + (var(--editor-font-size, 15.5px) - 15.5px) * 68));
+  max-width: max(var(--editor-max-width, 780px), calc(var(--editor-max-width, 780px) + (var(--editor-font-size, 15.5px) - 15.5px) * 68));
   margin: 0 auto;
+}
+
+/* 全宽模式：正文铺满滚动容器可用宽度 */
+body.editor-full-width .editor-canvas {
+  max-width: 100%;
+}
+
+.editor-mount {
+  width: 100%;
+}
+
+/* 正文版心左右对称拖拽手柄：默认完全透明，悬停 / 拖拽时浮现中线 */
+.canvas-resizer {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 5;
+  width: 14px;
+  cursor: ew-resize;
+}
+
+.canvas-resizer-left {
+  left: -7px;
+}
+
+.canvas-resizer-right {
+  right: -7px;
+}
+
+.canvas-resizer::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 6px;
+  width: 2px;
+  border-radius: 1px;
+  background: color-mix(in srgb, var(--ui-accent) 60%, transparent);
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+
+.canvas-resizer:hover::after,
+.canvas-resizer.dragging::after {
+  opacity: 1;
+}
+
+/* 拖拽正文时固定在顶部居中的实时宽度徽标 */
+.canvas-width-badge {
+  position: fixed;
+  top: 54px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 40;
+  padding: 4px 10px;
+  border: 1px solid var(--ui-border2);
+  border-radius: 999px;
+  background: var(--ui-panel);
+  color: var(--ui-text);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  box-shadow: var(--ui-shadow);
+  pointer-events: none;
+}
+
+body.is-resizing-col {
+  cursor: col-resize !important;
+  user-select: none !important;
 }
 
 .source-editor {
@@ -1958,7 +2060,7 @@ dialog::backdrop {
 .set-pane {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 12px;
 }
 
 .set-group h2 {
@@ -2058,7 +2160,7 @@ dialog::backdrop {
 
 .css-editor {
   width: 100%;
-  min-height: 112px;
+  min-height: 88px;
   resize: vertical;
   border: 1px solid var(--ui-border2);
   border-radius: var(--ui-radius);
@@ -2079,17 +2181,20 @@ dialog::backdrop {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 10px;
   margin-top: 8px;
 }
 
 .set-actions-btns {
   display: flex;
+  flex-shrink: 0;
   gap: 6px;
 }
 
 .css-status {
-  margin: 8px 0 0;
+  flex: 1;
+  min-width: 0;
+  margin: 0;
   min-height: 18px;
   transition: color 0.15s ease;
 }
@@ -2125,6 +2230,12 @@ dialog::backdrop {
   border-radius: var(--ui-radius);
   background: var(--ui-panel);
   cursor: pointer;
+}
+
+.set-toggle-compact {
+  margin-top: 8px;
+  padding: 7px 10px;
+  background: transparent;
 }
 
 .set-toggle input {
@@ -2267,7 +2378,7 @@ dialog::backdrop {
   :root {
     --editor-font-size: 15.5px !important;
   }
-  #topbar, #sidebar, #statusbar, #findbar, #split-pane, .floating-menu, .floating-bar, .code-block-head, .raw-html-edit-btn, .raw-html-editor, .toast {
+  #topbar, #sidebar, #sidebar-resizer, #statusbar, #findbar, #split-pane, .floating-menu, .floating-bar, .canvas-resizer, .canvas-width-badge, .code-block-head, .raw-html-edit-btn, .raw-html-editor, .toast {
     display: none !important;
   }
   html, body, #shell, #workspace, #editor-stage, #panes, #primary-pane, #wysiwyg-scroll {

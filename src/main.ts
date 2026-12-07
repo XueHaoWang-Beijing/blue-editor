@@ -607,6 +607,174 @@ function resetEditorFontSize(): void {
   applyEditorFontSize(DEFAULT_EDITOR_FONT_SIZE, { persist: true, toast: true, isReset: true });
 }
 
+// ---------- 侧栏宽度与正文版心宽度（拖拽 / 设置中心 / 全宽模式） ----------
+const DEFAULT_SIDEBAR_WIDTH = 248;
+const MIN_SIDEBAR_WIDTH = 180;
+const MAX_SIDEBAR_WIDTH = 520;
+const DEFAULT_EDITOR_WIDTH = 780;
+const MIN_EDITOR_WIDTH = 560;
+const MAX_EDITOR_WIDTH = 1600;
+
+let sidebarWidth = DEFAULT_SIDEBAR_WIDTH;
+let editorWidth = DEFAULT_EDITOR_WIDTH;
+
+function clampSidebarWidth(px: number): number {
+  const safe = Number.isFinite(px) ? px : DEFAULT_SIDEBAR_WIDTH;
+  const viewportMax = Math.max(
+    MIN_SIDEBAR_WIDTH,
+    Math.min(MAX_SIDEBAR_WIDTH, Math.floor(window.innerWidth * 0.45))
+  );
+  return Math.round(Math.min(viewportMax, Math.max(MIN_SIDEBAR_WIDTH, safe)));
+}
+
+/** 正文可用的最大像素宽度（扣除滚动容器水平内边距） */
+function maxCanvasWidth(): number {
+  const scroll = $('wysiwyg-scroll');
+  const cs = getComputedStyle(scroll);
+  const available =
+    scroll.clientWidth - parseFloat(cs.paddingLeft || '0') - parseFloat(cs.paddingRight || '0');
+  return Math.max(MIN_EDITOR_WIDTH, Math.min(MAX_EDITOR_WIDTH, Math.floor(available)));
+}
+
+function applySidebarWidth(px: number, persist = true): void {
+  const next = clampSidebarWidth(px);
+  sidebarWidth = next;
+  settings.sidebarWidth = next;
+  document.documentElement.style.setProperty('--sidebar-width', `${next}px`);
+  if (persist) void bridge.settingsSet({ sidebarWidth: next });
+}
+
+function applyEditorWidth(
+  px: number,
+  opts: { persist?: boolean; fullWidth?: boolean } = {}
+): void {
+  const { persist = true, fullWidth = document.body.classList.contains('editor-full-width') } = opts;
+  const safe = Number.isFinite(px) ? px : DEFAULT_EDITOR_WIDTH;
+  const next = Math.round(Math.min(MAX_EDITOR_WIDTH, Math.max(MIN_EDITOR_WIDTH, safe)));
+  editorWidth = next;
+  settings.editorWidth = next;
+  settings.editorFullWidth = fullWidth;
+  document.documentElement.style.setProperty('--editor-max-width', `${next}px`);
+  document.body.classList.toggle('editor-full-width', fullWidth);
+
+  const range = document.getElementById('set-editor-width') as HTMLInputElement | null;
+  if (range) {
+    range.value = String(next);
+    range.disabled = fullWidth;
+  }
+  const labelEl = document.getElementById('set-editor-width-val');
+  if (labelEl) labelEl.textContent = fullWidth ? '全宽' : `${next} px`;
+  const box = document.getElementById('set-editor-full-width') as HTMLInputElement | null;
+  if (box) box.checked = fullWidth;
+
+  if (persist) void bridge.settingsSet({ editorWidth: next, editorFullWidth: fullWidth });
+}
+
+function toggleEditorFullWidth(force?: boolean): void {
+  const next = force !== undefined ? force : !document.body.classList.contains('editor-full-width');
+  applyEditorWidth(editorWidth, { fullWidth: next });
+  showToast(next ? '正文已铺满全宽' : `已恢复自定义版心（${editorWidth} px）`);
+}
+
+function resetSidebarAndEditorWidths(): void {
+  applySidebarWidth(DEFAULT_SIDEBAR_WIDTH);
+  applyEditorWidth(DEFAULT_EDITOR_WIDTH, { fullWidth: false });
+  showToast('侧栏与正文宽度已恢复默认');
+}
+
+function bindWidthResizers(): void {
+  const sidebarHandle = $('sidebar-resizer');
+  sidebarHandle.addEventListener('mousedown', (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const startX = e.clientX;
+    const startW = $('sidebar').getBoundingClientRect().width;
+    let moved = false;
+    let settled = false;
+    document.body.classList.add('is-resizing-col');
+    sidebarHandle.classList.add('dragging');
+
+    const onMove = (ev: MouseEvent) => {
+      // 忽略 2px 内微抖动，避免双击重置前误触发拖拽持久化
+      if (!moved && Math.abs(ev.clientX - startX) < 2) return;
+      moved = true;
+      applySidebarWidth(startW + ev.clientX - startX, false);
+    };
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', finish);
+      window.removeEventListener('blur', finish);
+      document.body.classList.remove('is-resizing-col');
+      sidebarHandle.classList.remove('dragging');
+      if (moved) void bridge.settingsSet({ sidebarWidth });
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', finish);
+    window.addEventListener('blur', finish);
+  });
+  sidebarHandle.addEventListener('dblclick', () => {
+    applySidebarWidth(DEFAULT_SIDEBAR_WIDTH);
+    showToast(`侧栏宽度已重置为 ${DEFAULT_SIDEBAR_WIDTH} px`);
+  });
+
+  const canvas = $('editor-canvas');
+  const badge = $('canvas-width-badge');
+  const bindCanvasHandle = (el: HTMLElement, side: 'left' | 'right') => {
+    el.addEventListener('mousedown', (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      const startX = e.clientX;
+      const startW = canvas.getBoundingClientRect().width;
+      const wasFull = document.body.classList.contains('editor-full-width');
+      let exitedFull = false;
+      let moved = false;
+      let settled = false;
+      el.classList.add('dragging');
+      document.body.classList.add('is-resizing-col');
+
+      const onMove = (ev: MouseEvent) => {
+        if (!moved && Math.abs(ev.clientX - startX) < 2) return;
+        moved = true;
+        // 仅在真正拖动时才退出全宽模式，避免轻点或双击复位误退出
+        if (wasFull && !exitedFull) {
+          exitedFull = true;
+          applyEditorWidth(startW, { persist: false, fullWidth: false });
+        }
+        const delta = side === 'right' ? ev.clientX - startX : startX - ev.clientX;
+        const next = Math.min(
+          maxCanvasWidth(),
+          Math.max(MIN_EDITOR_WIDTH, startW + delta * 2)
+        );
+        applyEditorWidth(next, { persist: false });
+        badge.textContent = `${Math.round(next)} px`;
+        badge.classList.remove('hidden');
+      };
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        window.removeEventListener('mousemove', onMove);
+        window.removeEventListener('mouseup', finish);
+        window.removeEventListener('blur', finish);
+        badge.classList.add('hidden');
+        el.classList.remove('dragging');
+        document.body.classList.remove('is-resizing-col');
+        if (moved) void bridge.settingsSet({ editorWidth, editorFullWidth: false });
+      };
+      window.addEventListener('mousemove', onMove);
+      window.addEventListener('mouseup', finish);
+      window.addEventListener('blur', finish);
+    });
+    el.addEventListener('dblclick', () => {
+      applyEditorWidth(DEFAULT_EDITOR_WIDTH, { fullWidth: false });
+      showToast(`正文版心已重置为 ${DEFAULT_EDITOR_WIDTH} px`);
+    });
+  };
+  bindCanvasHandle($('canvas-resizer-left'), 'left');
+  bindCanvasHandle($('canvas-resizer-right'), 'right');
+}
+
 function toggleSidebar(force?: boolean): void {
   const sb = $('sidebar');
   const next = force !== undefined ? force : sb.classList.contains('hidden');
@@ -1146,6 +1314,8 @@ function collectCommands(): CmdEntry[] {
     { title: '放大正文字号', sub: '也可按住 Ctrl 向上滚动鼠标滚轮', kbd: 'Ctrl++', run: () => stepEditorFontSize(1) },
     { title: '缩小正文字号', sub: '也可按住 Ctrl 向下滚动鼠标滚轮', kbd: 'Ctrl+-', run: () => stepEditorFontSize(-1) },
     { title: '重置正文字号为默认', sub: '恢复默认 15.5 px 阅读字号', kbd: 'Ctrl+0', run: () => resetEditorFontSize() },
+    { title: '切换正文全宽 / 标准版心', sub: '看宽表格或大屏阅读时铺满可用宽度', run: () => toggleEditorFullWidth() },
+    { title: '重置侧栏与正文宽度', sub: '侧栏 248 px · 正文 780 px · 退出全宽', run: () => resetSidebarAndEditorWidths() },
     { title: '检查在线更新', sub: '点击底部版本号也可随时检查', run: () => void openUpdateDialog(true) },
     { title: '使用说明与快捷键速查 (F1)', sub: '4 类核心功能大白话说明，关键词秒查', kbd: 'F1', run: () => openHelpDialog() },
     { title: '复制选区为 Markdown', sub: '输出选区的精确 Markdown 源码', kbd: 'Ctrl+Alt+C', run: () => void copySelectionAsMarkdown() },
@@ -1746,6 +1916,11 @@ function syncSettingsDialog(): void {
   syncSettingsSkinCards();
   $<HTMLInputElement>('set-font-size').value = String(editorFontSize);
   $('set-font-size-val').textContent = `${formatFontSizeLabel(editorFontSize)} px`;
+  const fullWidth = document.body.classList.contains('editor-full-width');
+  $<HTMLInputElement>('set-editor-width').value = String(editorWidth);
+  $<HTMLInputElement>('set-editor-width').disabled = fullWidth;
+  $('set-editor-width-val').textContent = fullWidth ? '全宽' : `${editorWidth} px`;
+  $<HTMLInputElement>('set-editor-full-width').checked = fullWidth;
   renderSettingsThemeOptions();
   $<HTMLTextAreaElement>('set-custom-css').value = settings.customCss || '';
   $<HTMLInputElement>('set-show-publish').checked = settings.showPublishButton !== false;
@@ -1800,6 +1975,7 @@ const HELP_GROUPS: Record<'write' | 'focus' | 'publish' | 'efficiency', HelpCard
     { icon: 'Aa', name: '自由缩放字号', desc: '按住 Ctrl 滚动鼠标滚轮，或按 Ctrl++ / Ctrl+- 实时调节阅读字号，Ctrl+0 一键恢复默认。', kbd: 'Ctrl+滚轮', try: () => { $<HTMLDialogElement>('help-dialog').close(); stepEditorFontSize(1); }, tryLabel: '放大试试' },
     { icon: '文', name: '中文排版管家', desc: '一键自动修正中英文空格与标点（如「中文English」→「中文 English」），支持 Ctrl+Z 整批撤回。', kbd: 'Ctrl+Shift+T', try: () => { $<HTMLDialogElement>('help-dialog').close(); runCnTypography(); }, tryLabel: '试一下' },
     { icon: '☰', name: '侧栏 / 大纲', desc: '左侧文件树浏览本地笔记，大纲页按标题快速跳转到文档任意位置。', kbd: 'Ctrl+B', try: () => { $<HTMLDialogElement>('help-dialog').close(); toggleSidebar(); }, tryLabel: '打开' },
+    { icon: '↔', name: '自由拖拽版心与侧栏', desc: '拖动侧栏右缘调宽，拖动正文左右缘对称调整版心宽度；双击手柄复位。Ctrl+K 还能切换全宽或一键重置。', try: () => { $<HTMLDialogElement>('help-dialog').close(); toggleEditorFullWidth(); }, tryLabel: '试全宽' },
   ],
   publish: [
     { icon: '发', name: '一稿多发', desc: '同一篇文章一键复制成公众号（内联样式+外链脚注）、知乎、掘金的格式，到目标平台直接粘贴。', kbd: 'Ctrl+Shift+C', try: () => { $<HTMLDialogElement>('help-dialog').close(); openPublishDialog('wechat'); }, tryLabel: '打开' },
@@ -1931,6 +2107,8 @@ async function pickAndOpenFolder(): Promise<void> {
 
 // ---------- 绑定全部 UI 事件与快捷键 ----------
 function bindEvents(): void {
+  bindWidthResizers();
+
   // 对话框关闭按钮与 closedby 低版本兼容兜底
   document.querySelectorAll<HTMLElement>('[data-close-dialog]').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -1977,6 +2155,21 @@ function bindEvents(): void {
     applyEditorFontSize(Number((e.target as HTMLInputElement).value), { toast: false });
   });
   $('btn-font-size-reset').addEventListener('click', resetEditorFontSize);
+  $<HTMLInputElement>('set-editor-width').addEventListener('input', (e) => {
+    applyEditorWidth(Number((e.target as HTMLInputElement).value), { persist: false });
+  });
+  $<HTMLInputElement>('set-editor-width').addEventListener('change', (e) => {
+    applyEditorWidth(Number((e.target as HTMLInputElement).value));
+  });
+  $('btn-editor-width-reset').addEventListener('click', () => {
+    applyEditorWidth(DEFAULT_EDITOR_WIDTH, { fullWidth: false });
+    showToast(`正文版心已重置为 ${DEFAULT_EDITOR_WIDTH} px`);
+  });
+  $<HTMLInputElement>('set-editor-full-width').addEventListener('change', (e) => {
+    const on = (e.target as HTMLInputElement).checked;
+    applyEditorWidth(editorWidth, { fullWidth: on });
+    showToast(on ? '正文已铺满全宽' : `已恢复自定义版心（${editorWidth} px）`);
+  });
   $<HTMLSelectElement>('set-theme-select').addEventListener('change', (e) => {
     const id = (e.target as HTMLSelectElement).value;
     if (id) void activateCustomTheme(id);
@@ -2423,6 +2616,14 @@ async function bootstrap(): Promise<void> {
   if (typeof settings.editorFontSize === 'number') {
     applyEditorFontSize(settings.editorFontSize, { persist: false, toast: false });
   }
+  applySidebarWidth(
+    typeof settings.sidebarWidth === 'number' ? settings.sidebarWidth : DEFAULT_SIDEBAR_WIDTH,
+    false
+  );
+  applyEditorWidth(
+    typeof settings.editorWidth === 'number' ? settings.editorWidth : DEFAULT_EDITOR_WIDTH,
+    { persist: false, fullWidth: settings.editorFullWidth === true }
+  );
 
   // 先注册 Finder 热打开监听，再拉取冷启动队列，彻底消除冷热切换竞态窗口
   await bridge.onOpenFiles(async (paths) => {
@@ -2462,6 +2663,8 @@ async function bootstrap(): Promise<void> {
     openFileByPath,
     setWorkspaceDir,
     applySkin,
+    applySidebarWidth,
+    applyEditorWidth,
     openSettingsDialog,
     applyShowPublishButton,
     openPublishDialog,

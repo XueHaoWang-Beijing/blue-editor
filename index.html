@@ -61,6 +61,8 @@
         </section>
       </aside>
 
+      <div id="sidebar-resizer" class="sidebar-resizer" role="separator" aria-orientation="vertical" aria-label="拖拽调整侧栏宽度（双击重置）" title="拖动调整侧栏宽度 · 双击重置默认"></div>
+
       <!-- 中央编辑区 + 可选分屏 -->
       <main id="editor-stage">
         <!-- 非模态页内查找替换条 -->
@@ -78,7 +80,12 @@
         <div id="panes">
           <div id="primary-pane" class="editor-pane">
             <div id="wysiwyg-scroll" class="editor-scroll">
-              <div id="editor-mount" class="editor-canvas"></div>
+              <div id="editor-canvas" class="editor-canvas">
+                <div id="canvas-resizer-left" class="canvas-resizer canvas-resizer-left" role="separator" aria-orientation="vertical" title="拖动调整正文宽度 · 双击重置"></div>
+                <div id="editor-mount" class="editor-mount"></div>
+                <div id="canvas-resizer-right" class="canvas-resizer canvas-resizer-right" role="separator" aria-orientation="vertical" title="拖动调整正文宽度 · 双击重置"></div>
+                <div id="canvas-width-badge" class="canvas-width-badge hidden" aria-hidden="true">780 px</div>
+              </div>
             </div>
             <textarea id="source-editor" class="source-editor hidden" spellcheck="false" aria-label="Markdown 源码编辑区"></textarea>
           </div>
@@ -368,6 +375,22 @@
           </div>
 
           <div class="set-group">
+            <h2>正文版心宽度</h2>
+            <div class="font-row">
+              <input id="set-editor-width" type="range" min="560" max="1600" step="20" aria-label="正文版心宽度">
+              <span id="set-editor-width-val" class="font-val">780 px</span>
+              <button id="btn-editor-width-reset" type="button" class="mini-btn">重置 780px</button>
+            </div>
+            <label class="set-toggle set-toggle-compact">
+              <input id="set-editor-full-width" type="checkbox">
+              <span>
+                <strong>铺满全宽</strong>
+                <small>看宽表格或大屏阅读时推荐</small>
+              </span>
+            </label>
+          </div>
+
+          <div class="set-group">
             <h2>自定义 CSS 主题</h2>
             <div class="theme-row">
               <select id="set-theme-select" aria-label="已安装主题">
@@ -386,13 +409,12 @@
             <textarea id="set-custom-css" class="css-editor" spellcheck="false"
               placeholder=":root { --ui-accent: #1f7a5c; }&#10;.ProseMirror { line-height: 1.9; }&#10;/* 常用变量：--ui-bg / --ui-panel / --ui-text / --ui-accent */"></textarea>
             <div class="set-actions">
-              <span class="muted-tip">输入后防抖 220ms 实时生效并保存</span>
+              <p id="set-custom-css-status" class="css-status muted-tip" role="status" aria-live="polite">输入后防抖 220ms 实时生效并保存；写坏了可按 Ctrl+Alt+Shift+0 一键重置</p>
               <div class="set-actions-btns">
                 <button id="btn-custom-css-sample" type="button" class="mini-btn">填入示例</button>
                 <button id="btn-custom-css-clear" type="button" class="mini-btn">清空 CSS</button>
               </div>
             </div>
-            <p id="set-custom-css-status" class="css-status muted-tip" role="status" aria-live="polite">输入后防抖 220ms 实时生效并保存；写坏了可按 Ctrl+Alt+Shift+0 一键重置</p>
           </div>
         </section>
 

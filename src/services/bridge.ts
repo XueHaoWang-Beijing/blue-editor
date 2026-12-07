@@ -64,6 +64,12 @@ export interface AppSettings {
   showPublishButton?: boolean;
   /** 编辑区正文字号（px，默认 15.5，支持 Ctrl+滚轮调节） */
   editorFontSize?: number;
+  /** 左侧目录 / 大纲栏宽度（px，默认 248，范围 180 ~ 520） */
+  sidebarWidth?: number;
+  /** 正文版心宽度（px，默认 780，范围 560 ~ 1600） */
+  editorWidth?: number;
+  /** 正文是否铺满可用宽度，默认 false */
+  editorFullWidth?: boolean;
   /** 启动后是否自动静默检查在线更新，默认 true */
   autoCheckUpdate?: boolean;
   /** 用户选择跳过的版本号，启动时不再打扰 */
