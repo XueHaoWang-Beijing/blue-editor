@@ -722,15 +722,6 @@ function clampSidebarWidth(px: number): number {
   return Math.round(Math.min(viewportMax, Math.max(MIN_SIDEBAR_WIDTH, safe)));
 }
 
-/** 正文可用的最大像素宽度（扣除滚动容器水平内边距） */
-function maxCanvasWidth(): number {
-  const scroll = $('wysiwyg-scroll');
-  const cs = getComputedStyle(scroll);
-  const available =
-    scroll.clientWidth - parseFloat(cs.paddingLeft || '0') - parseFloat(cs.paddingRight || '0');
-  return Math.max(MIN_EDITOR_WIDTH, Math.min(MAX_EDITOR_WIDTH, Math.floor(available)));
-}
-
 function applySidebarWidth(px: number, persist = true): void {
   const next = clampSidebarWidth(px);
   sidebarWidth = next;
@@ -761,6 +752,21 @@ function applyEditorWidth(
   if (labelEl) labelEl.textContent = fullWidth ? '全宽' : `${next} px`;
   const box = document.getElementById('set-editor-full-width') as HTMLInputElement | null;
   if (box) box.checked = fullWidth;
+
+  // 状态栏宽幅胶囊与上弹浮层同步
+  const statusBtn = document.getElementById('btn-width-popover');
+  if (statusBtn) {
+    statusBtn.textContent = fullWidth ? '全宽' : `${next}px`;
+    statusBtn.classList.toggle('active', fullWidth || next !== DEFAULT_EDITOR_WIDTH);
+  }
+  const popVal = document.getElementById('pop-editor-width-val');
+  if (popVal) popVal.textContent = fullWidth ? '全宽' : `${next} px`;
+  const popRange = document.getElementById('pop-editor-width') as HTMLInputElement | null;
+  if (popRange) popRange.value = String(next);
+  const activePreset = fullWidth ? 'full' : next === 780 ? '780' : next === 1080 ? '1080' : '';
+  document.querySelectorAll<HTMLElement>('.width-preset').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.widthPreset === activePreset);
+  });
 
   if (persist) void bridge.settingsSet({ editorWidth: next, editorFullWidth: fullWidth });
 }
@@ -814,60 +820,44 @@ function bindWidthResizers(): void {
     showToast(`侧栏宽度已重置为 ${DEFAULT_SIDEBAR_WIDTH} px`);
   });
 
-  const canvas = $('editor-canvas');
-  const badge = $('canvas-width-badge');
-  const bindCanvasHandle = (el: HTMLElement, side: 'left' | 'right') => {
-    el.addEventListener('mousedown', (e) => {
-      if (e.button !== 0) return;
-      e.preventDefault();
-      const startX = e.clientX;
-      const startW = canvas.getBoundingClientRect().width;
-      const wasFull = document.body.classList.contains('editor-full-width');
-      let exitedFull = false;
-      let moved = false;
-      let settled = false;
-      el.classList.add('dragging');
-      document.body.classList.add('is-resizing-col');
+}
 
-      const onMove = (ev: MouseEvent) => {
-        if (!moved && Math.abs(ev.clientX - startX) < 2) return;
-        moved = true;
-        // 仅在真正拖动时才退出全宽模式，避免轻点或双击复位误退出
-        if (wasFull && !exitedFull) {
-          exitedFull = true;
-          applyEditorWidth(startW, { persist: false, fullWidth: false });
-        }
-        const delta = side === 'right' ? ev.clientX - startX : startX - ev.clientX;
-        const next = Math.min(
-          maxCanvasWidth(),
-          Math.max(MIN_EDITOR_WIDTH, startW + delta * 2)
-        );
-        applyEditorWidth(next, { persist: false });
-        badge.textContent = `${Math.round(next)} px`;
-        badge.classList.remove('hidden');
-      };
-      const finish = () => {
-        if (settled) return;
-        settled = true;
-        window.removeEventListener('mousemove', onMove);
-        window.removeEventListener('mouseup', finish);
-        window.removeEventListener('blur', finish);
-        badge.classList.add('hidden');
-        el.classList.remove('dragging');
-        document.body.classList.remove('is-resizing-col');
-        if (moved) void bridge.settingsSet({ editorWidth, editorFullWidth: false });
-      };
-      window.addEventListener('mousemove', onMove);
-      window.addEventListener('mouseup', finish);
-      window.addEventListener('blur', finish);
-    });
-    el.addEventListener('dblclick', () => {
-      applyEditorWidth(DEFAULT_EDITOR_WIDTH, { fullWidth: false });
-      showToast(`正文版心已重置为 ${DEFAULT_EDITOR_WIDTH} px`);
-    });
+/** 状态栏宽幅浮层：胶囊开关、三档快切、滑块微调与外部/Escape 收起 */
+function bindWidthPopover(): void {
+  const btn = $('btn-width-popover');
+  const pop = $('width-popover');
+  const setOpen = (open: boolean) => {
+    pop.classList.toggle('hidden', !open);
+    btn.setAttribute('aria-expanded', String(open));
   };
-  bindCanvasHandle($('canvas-resizer-left'), 'left');
-  bindCanvasHandle($('canvas-resizer-right'), 'right');
+
+  btn.addEventListener('click', () => setOpen(pop.classList.contains('hidden')));
+
+  pop.querySelectorAll<HTMLElement>('[data-width-preset]').forEach((presetBtn) => {
+    presetBtn.addEventListener('click', () => {
+      const preset = presetBtn.dataset.widthPreset;
+      if (preset === 'full') applyEditorWidth(editorWidth, { fullWidth: true });
+      else applyEditorWidth(Number(preset), { fullWidth: false });
+    });
+  });
+
+  const range = $<HTMLInputElement>('pop-editor-width');
+  range.addEventListener('input', () => {
+    // 全宽模式下拖动滑块也要立即退出全宽，实时预览目标宽度
+    applyEditorWidth(Number(range.value), { persist: false, fullWidth: false });
+  });
+  range.addEventListener('change', () => {
+    applyEditorWidth(Number(range.value), { fullWidth: false });
+  });
+
+  document.addEventListener('click', (e) => {
+    if (pop.classList.contains('hidden')) return;
+    const target = e.target as Node;
+    if (!pop.contains(target) && !btn.contains(target)) setOpen(false);
+  });
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !pop.classList.contains('hidden')) setOpen(false);
+  });
 }
 
 function toggleSidebar(force?: boolean): void {
@@ -2070,7 +2060,7 @@ const HELP_GROUPS: Record<'write' | 'focus' | 'publish' | 'efficiency', HelpCard
     { icon: 'Aa', name: '自由缩放字号', desc: '按住 Ctrl 滚动鼠标滚轮，或按 Ctrl++ / Ctrl+- 实时调节阅读字号，Ctrl+0 一键恢复默认。', kbd: 'Ctrl+滚轮', try: () => { $<HTMLDialogElement>('help-dialog').close(); stepEditorFontSize(1); }, tryLabel: '放大试试' },
     { icon: '文', name: '中文排版管家', desc: '一键自动修正中英文空格与标点（如「中文English」→「中文 English」），支持 Ctrl+Z 整批撤回。', kbd: 'Ctrl+Shift+T', try: () => { $<HTMLDialogElement>('help-dialog').close(); runCnTypography(); }, tryLabel: '试一下' },
     { icon: '☰', name: '侧栏 / 大纲', desc: '左侧文件树浏览本地笔记，大纲页按标题快速跳转到文档任意位置。', kbd: 'Ctrl+B', try: () => { $<HTMLDialogElement>('help-dialog').close(); toggleSidebar(); }, tryLabel: '打开' },
-    { icon: '↔', name: '自由拖拽版心与侧栏', desc: '拖动侧栏右缘调宽，拖动正文左右缘对称调整版心宽度；双击手柄复位。Ctrl+K 还能切换全宽或一键重置。', try: () => { $<HTMLDialogElement>('help-dialog').close(); toggleEditorFullWidth(); }, tryLabel: '试全宽' },
+    { icon: '↔', name: '侧栏拖拽与正文宽幅', desc: '拖动侧栏右缘调宽，双击手柄复位；正文版心请用底部状态栏「正文宽幅」浮层快速切换标准 / 宽幅 / 全宽，或滑块微调。正文两侧不再放拖拽条，划选文字绝不误触。', try: () => { $<HTMLDialogElement>('help-dialog').close(); toggleEditorFullWidth(); }, tryLabel: '试全宽' },
   ],
   publish: [
     { icon: '发', name: '一稿多发', desc: '同一篇文章一键复制成公众号（内联样式+外链脚注）、知乎、掘金的格式，到目标平台直接粘贴。', kbd: 'Ctrl+Shift+C', try: () => { $<HTMLDialogElement>('help-dialog').close(); openPublishDialog('wechat'); }, tryLabel: '打开' },
@@ -2203,6 +2193,7 @@ async function pickAndOpenFolder(): Promise<void> {
 // ---------- 绑定全部 UI 事件与快捷键 ----------
 function bindEvents(): void {
   bindWidthResizers();
+  bindWidthPopover();
 
   // 对话框关闭按钮与 closedby 低版本兼容兜底
   document.querySelectorAll<HTMLElement>('[data-close-dialog]').forEach((btn) => {

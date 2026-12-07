@@ -81,10 +81,7 @@
           <div id="primary-pane" class="editor-pane">
             <div id="wysiwyg-scroll" class="editor-scroll">
               <div id="editor-canvas" class="editor-canvas">
-                <div id="canvas-resizer-left" class="canvas-resizer canvas-resizer-left" role="separator" aria-orientation="vertical" title="拖动调整正文宽度 · 双击重置"></div>
                 <div id="editor-mount" class="editor-mount"></div>
-                <div id="canvas-resizer-right" class="canvas-resizer canvas-resizer-right" role="separator" aria-orientation="vertical" title="拖动调整正文宽度 · 双击重置"></div>
-                <div id="canvas-width-badge" class="canvas-width-badge hidden" aria-hidden="true">780 px</div>
               </div>
             </div>
             <textarea id="source-editor" class="source-editor hidden" spellcheck="false" aria-label="Markdown 源码编辑区"></textarea>
@@ -127,6 +124,24 @@
         <!-- 暂隐藏 AI 副驾入口，后续优化后再开放
         <button id="btn-ai-settings" class="status-btn" title="可选 AI 写作副驾设置（默认离线关闭）">AI 副驾</button>
         -->
+        <div class="width-control">
+          <button id="btn-width-popover" type="button" class="status-btn width-btn" aria-haspopup="true" aria-expanded="false" title="正文版心宽度 · 点击快速调整">780px</button>
+          <div id="width-popover" class="width-popover hidden" role="dialog" aria-label="调整正文版心宽度">
+            <div class="width-pop-head">
+              <span>正文版心</span>
+              <span id="pop-editor-width-val" class="font-val">780 px</span>
+            </div>
+            <div class="width-presets">
+              <button type="button" class="width-preset" data-width-preset="780">标准 780</button>
+              <button type="button" class="width-preset" data-width-preset="1080">宽幅 1080</button>
+              <button type="button" class="width-preset" data-width-preset="full">铺满全宽</button>
+            </div>
+            <div class="width-pop-slider">
+              <input id="pop-editor-width" type="range" min="560" max="1600" step="20" aria-label="自定义正文版心宽度">
+              <span class="width-pop-tip">侧栏仍可直接拖动右缘调宽</span>
+            </div>
+          </div>
+        </div>
         <button id="btn-version" class="status-btn version-badge" title="当前版本 · 点击检查在线更新">v1.0.0</button>
         <select id="skin-select" class="status-select" aria-label="界面皮肤" title="切换界面皮肤：北欧 / 宣墨 / 石墨 / 硬蓝">
           <option value="nordic">北欧</option>
