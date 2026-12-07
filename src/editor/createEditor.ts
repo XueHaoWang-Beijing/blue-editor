@@ -1,7 +1,7 @@
 // 编辑器组装工厂：整合 TipTap 真所见即所得内核、图片自动压缩落盘、专注/打字机模式与大纲提取
 
 import { Editor, type Range } from '@tiptap/core';
-import { EditorState, Plugin, PluginKey } from '@tiptap/pm/state';
+import { EditorState, Plugin, PluginKey, Selection } from '@tiptap/pm/state';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import StarterKit from '@tiptap/starter-kit';
 import Link from '@tiptap/extension-link';
@@ -84,6 +84,8 @@ export function createBlueEditor(opts: EditorHostOptions) {
   let tableCtrl: TableToolbarController;
   let bubbleCtrl: BubbleToolbarController;
   let suppressChange = false;
+  // 滚动归位令牌：任何主动滚动都会让它自增，使旧的延后归位立即失效
+  let scrollSyncToken = 0;
 
   const updateFocusBlock = (editor: Editor) => {
     const pm = editor.view.dom;
@@ -100,7 +102,7 @@ export function createBlueEditor(opts: EditorHostOptions) {
   };
 
   const syncTypewriterScroll = (editor: Editor) => {
-    if (!opts.isTypewriter()) return;
+    if (suppressChange || !opts.isTypewriter()) return;
     const { from } = editor.state.selection;
     try {
       const coords = editor.view.coordsAtPos(from);
@@ -266,11 +268,17 @@ export function createBlueEditor(opts: EditorHostOptions) {
     bubbleCtrl.hide();
     slashCtrl.close();
   });
+  opts.scrollContainer.addEventListener('wheel', () => {
+    scrollSyncToken += 1;
+  }, { passive: true });
+  opts.scrollContainer.addEventListener('mousedown', () => {
+    scrollSyncToken += 1;
+  });
 
   return {
     editor,
     /** 毫秒级载入 Markdown 并重置撤销栈，返回耗时(ms) */
-    setMarkdown(md: string): number {
+    setMarkdown(md: string, targetScrollTop = 0): number {
       const t0 = performance.now();
       suppressChange = true;
       try {
@@ -279,13 +287,21 @@ export function createBlueEditor(opts: EditorHostOptions) {
         // 载入新文档后重置历史撤销栈，防止切标签或首次排版修正 Ctrl+Z 串回旧文档
         const fresh = EditorState.create({
           doc: editor.state.doc,
+          selection: Selection.atStart(editor.state.doc),
           plugins: editor.state.plugins,
         });
         editor.view.updateState(fresh);
       } finally {
         suppressChange = false;
       }
+      const safeTop = Math.max(0, targetScrollTop);
+      opts.scrollContainer.scrollTop = safeTop;
+      const token = ++scrollSyncToken;
       updateFocusBlock(editor);
+      // 等字体/表格/代码块布局完成后再校正一次，期间用户一旦滚动即放弃
+      requestAnimationFrame(() => {
+        if (token === scrollSyncToken) opts.scrollContainer.scrollTop = safeTop;
+      });
       return Math.round((performance.now() - t0) * 10) / 10;
     },
     getMarkdown(): string {
@@ -302,10 +318,12 @@ export function createBlueEditor(opts: EditorHostOptions) {
       return out;
     },
     showFindMatch(hit: Range | null): void {
+      scrollSyncToken += 1;
       editor.view.dispatch(editor.state.tr.setMeta(findHighlightKey, hit));
       if (hit) editor.view.dom.querySelector('.find-match')?.scrollIntoView({ block: 'center', inline: 'nearest' });
     },
     scrollToPos(pos: number): void {
+      scrollSyncToken += 1;
       editor.chain().focus().setTextSelection(Math.min(pos + 1, editor.state.doc.content.size)).run();
       try {
         const domAt = editor.view.domAtPos(Math.min(pos + 1, editor.state.doc.content.size));

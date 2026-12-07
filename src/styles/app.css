@@ -478,6 +478,8 @@ html, body {
 .editor-scroll {
   flex: 1;
   overflow-y: auto;
+  /* 禁止浏览器滚动锚定：替换文档 DOM 时视口会被强行钉住，导致切文件直接跳底 */
+  overflow-anchor: none;
   /* 水平内边距随视口宽度伸缩：宽屏保留舒展留白，窄屏/分屏时收紧以让出版心 */
   padding: 36px clamp(20px, 3vw, 44px) 48vh;
 }

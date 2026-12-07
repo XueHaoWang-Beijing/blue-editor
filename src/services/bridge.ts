@@ -437,7 +437,7 @@ export const bridge = {
 
   /** 当前应用版本（来自 Rust Cargo.toml） */
   async getAppVersion(): Promise<string> {
-    if (!isTauri()) return '1.0.8';
+    if (!isTauri()) return '1.0.9';
     return invoke<string>('get_app_version');
   },
 

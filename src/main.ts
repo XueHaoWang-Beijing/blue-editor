@@ -43,6 +43,7 @@ interface DocTab {
   content: string;
   dirty: boolean;
   eol: 'LF' | 'CRLF';
+  scrollTop?: number;
 }
 
 const WELCOME_MD = `# 欢迎使用 Blue Editor v1.0
@@ -891,7 +892,11 @@ function getCurrentMarkdown(): string {
 
 function syncActiveTabContent(): void {
   const tab = getActiveTab();
-  if (tab) tab.content = getCurrentMarkdown();
+  if (!tab) return;
+  tab.content = getCurrentMarkdown();
+  tab.scrollTop = sourceMode
+    ? $<HTMLTextAreaElement>('source-editor').scrollTop
+    : $('wysiwyg-scroll').scrollTop;
 }
 
 function renderTabBar(): void {
@@ -944,12 +949,15 @@ function activateTab(id: string): void {
   activeTabId = id;
   const tab = getActiveTab();
   if (!tab) return;
+  const targetScroll = tab.scrollTop ?? 0;
 
   if (sourceMode) {
-    $<HTMLTextAreaElement>('source-editor').value = tab.content;
+    const srcEl = $<HTMLTextAreaElement>('source-editor');
+    srcEl.value = tab.content;
+    srcEl.scrollTop = targetScroll;
     $('stat-perf').textContent = '源码模式';
   } else {
-    const ms = blueEd.setMarkdown(tab.content);
+    const ms = blueEd.setMarkdown(tab.content, targetScroll);
     $('stat-perf').textContent = `渲染 ${ms} ms`;
   }
   renderTabBar();
@@ -978,13 +986,16 @@ function createTab(opts: { title?: string; path?: string | null; content?: strin
     content: opts.content ?? '',
     dirty: Boolean(opts.dirty),
     eol: opts.eol || 'LF',
+    scrollTop: 0,
   };
   tabs.push(tab);
   activeTabId = tab.id;
   if (sourceMode) {
-    $<HTMLTextAreaElement>('source-editor').value = tab.content;
+    const srcEl = $<HTMLTextAreaElement>('source-editor');
+    srcEl.value = tab.content;
+    srcEl.scrollTop = 0;
   } else {
-    const ms = blueEd.setMarkdown(tab.content);
+    const ms = blueEd.setMarkdown(tab.content, 0);
     $('stat-perf').textContent = `渲染 ${ms} ms`;
   }
   renderTabBar();
@@ -1102,11 +1113,12 @@ function toggleSourceMode(): void {
   srcEl.classList.toggle('hidden', !sourceMode);
   if (sourceMode) {
     srcEl.value = tab.content;
+    srcEl.scrollTop = tab.scrollTop ?? 0;
     srcEl.focus();
   } else {
-    const ms = blueEd.setMarkdown(tab.content);
+    const ms = blueEd.setMarkdown(tab.content, tab.scrollTop ?? 0);
     $('stat-perf').textContent = `渲染 ${ms} ms`;
-    blueEd.editor.commands.focus();
+    blueEd.editor.commands.focus(null, { scrollIntoView: false });
   }
 }
 
@@ -2404,7 +2416,7 @@ function bindEvents(): void {
   $<HTMLSelectElement>('split-mode').addEventListener('change', syncSplitPane);
   $<HTMLTextAreaElement>('split-source').addEventListener('input', (e) => {
     const val = (e.target as HTMLTextAreaElement).value;
-    if (!sourceMode) blueEd.setMarkdown(val);
+    if (!sourceMode) blueEd.setMarkdown(val, $('wysiwyg-scroll').scrollTop);
     const tab = getActiveTab();
     if (tab) {
       tab.dirty = true;
