@@ -1,10 +1,15 @@
-// 所见即所得表格悬浮条 + 选区快捷气泡条（支持触发 AI 润色 / 金句卡片）
+// 所见即所得表格悬浮条 + 选区快捷气泡条（支持内联链接编辑、叠加格式与生成金句卡片）
 
 import type { Editor } from '@tiptap/core';
+import { TextSelection } from '@tiptap/pm/state';
+import { iconSvg, type IconName } from '../utils/icons';
 
 export class TableToolbarController {
   private el: HTMLElement;
   private editor: Editor;
+  private deleteBtn: HTMLButtonElement | null = null;
+  private confirmDelete = false;
+  private confirmTimer: number | undefined;
 
   constructor(barEl: HTMLElement, editor: Editor) {
     this.el = barEl;
@@ -12,34 +17,110 @@ export class TableToolbarController {
     this.build();
   }
 
-  private build(): void {
-    const actions: Array<{ label: string; title: string; danger?: boolean; run: () => void }> = [
-      { label: '+上行', title: '在上方插入行', run: () => this.editor.chain().focus().addRowBefore().run() },
-      { label: '+下行', title: '在下方插入行', run: () => this.editor.chain().focus().addRowAfter().run() },
-      { label: '+左列', title: '在左侧插入列', run: () => this.editor.chain().focus().addColumnBefore().run() },
-      { label: '+右列', title: '在右侧插入列', run: () => this.editor.chain().focus().addColumnAfter().run() },
-      { label: '删行', title: '删除当前行', danger: true, run: () => this.editor.chain().focus().deleteRow().run() },
-      { label: '删列', title: '删除当前列', danger: true, run: () => this.editor.chain().focus().deleteColumn().run() },
-      { label: '删表', title: '删除整个表格', danger: true, run: () => this.editor.chain().focus().deleteTable().run() },
-    ];
-    this.el.innerHTML = '';
-    for (const a of actions) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.textContent = a.label;
-      btn.title = a.title;
-      if (a.danger) btn.className = 'danger';
-      btn.addEventListener('mousedown', (e) => {
-        e.preventDefault();
-        a.run();
-      });
-      this.el.appendChild(btn);
+  private resetDeleteConfirm(): void {
+    window.clearTimeout(this.confirmTimer);
+    this.confirmTimer = undefined;
+    this.confirmDelete = false;
+    if (this.deleteBtn) {
+      this.deleteBtn.classList.remove('confirming');
+      this.deleteBtn.innerHTML = `${iconSvg('trash', 13)}<span>删表</span>`;
     }
+  }
+
+  private addActionButton(
+    icon: IconName,
+    label: string,
+    title: string,
+    run: () => void,
+    danger = false
+  ): HTMLButtonElement {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.title = title;
+    if (danger) btn.className = 'danger';
+    btn.innerHTML = `${iconSvg(icon, 13)}<span>${label}</span>`;
+    btn.addEventListener('mousedown', (e) => {
+      e.preventDefault();
+      this.resetDeleteConfirm();
+      run();
+    });
+    this.el.appendChild(btn);
+    return btn;
+  }
+
+  private addSeparator(): void {
+    const sep = document.createElement('span');
+    sep.className = 'bar-sep';
+    sep.setAttribute('aria-hidden', 'true');
+    this.el.appendChild(sep);
+  }
+
+  private build(): void {
+    this.el.innerHTML = '';
+
+    // 行列插入组
+    this.addActionButton('rowAbove', '+上行', '在上方插入行', () =>
+      this.editor.chain().focus().addRowBefore().run()
+    );
+    this.addActionButton('rowBelow', '+下行', '在下方插入行', () =>
+      this.editor.chain().focus().addRowAfter().run()
+    );
+    this.addActionButton('colLeft', '+左列', '在左侧插入列', () =>
+      this.editor.chain().focus().addColumnBefore().run()
+    );
+    this.addActionButton('colRight', '+右列', '在右侧插入列', () =>
+      this.editor.chain().focus().addColumnAfter().run()
+    );
+
+    this.addSeparator();
+
+    // 删除行列组（当前项目未引入 TextAlign 扩展，不展示无效对齐指令）
+    this.addActionButton(
+      'delRow',
+      '删行',
+      '删除当前行',
+      () => this.editor.chain().focus().deleteRow().run(),
+      true
+    );
+    this.addActionButton(
+      'delCol',
+      '删列',
+      '删除当前列',
+      () => this.editor.chain().focus().deleteColumn().run(),
+      true
+    );
+
+    this.addSeparator();
+
+    // 最右侧删表按钮：二次轻确认防误删
+    const delTableBtn = document.createElement('button');
+    delTableBtn.type = 'button';
+    delTableBtn.className = 'danger';
+    delTableBtn.title = '删除整个表格';
+    delTableBtn.innerHTML = `${iconSvg('trash', 13)}<span>删表</span>`;
+    delTableBtn.addEventListener('mousedown', (e) => {
+      e.preventDefault();
+      if (!this.confirmDelete) {
+        this.confirmDelete = true;
+        delTableBtn.classList.add('confirming');
+        delTableBtn.innerHTML = `${iconSvg('trash', 13)}<span>确认删表？</span>`;
+        window.clearTimeout(this.confirmTimer);
+        this.confirmTimer = window.setTimeout(() => {
+          this.resetDeleteConfirm();
+        }, 2500);
+        return;
+      }
+      this.resetDeleteConfirm();
+      this.editor.chain().focus().deleteTable().run();
+      this.hide();
+    });
+    this.deleteBtn = delTableBtn;
+    this.el.appendChild(delTableBtn);
   }
 
   public update(): void {
     if (!this.editor.isActive('table')) {
-      this.el.classList.add('hidden');
+      this.hide();
       return;
     }
     const { from } = this.editor.state.selection;
@@ -47,25 +128,58 @@ export class TableToolbarController {
     const node = domAt.node.nodeType === 1 ? (domAt.node as HTMLElement) : domAt.node.parentElement;
     const table = node?.closest('table');
     if (!table) {
-      this.el.classList.add('hidden');
+      this.hide();
       return;
     }
+
     const rect = table.getBoundingClientRect();
-    const top = Math.max(46, rect.top - 38);
-    const left = Math.max(12, Math.min(rect.left, window.innerWidth - 360));
-    this.el.style.top = `${top}px`;
-    this.el.style.left = `${left}px`;
+    // 表格整体滚出可视区外时自动隐藏
+    if (rect.bottom < 46 || rect.top > window.innerHeight - 10) {
+      this.hide();
+      return;
+    }
+
+    this.el.style.visibility = 'hidden';
     this.el.classList.remove('hidden');
+    const barRect = this.el.getBoundingClientRect();
+    const barW = barRect.width || 360;
+    const barH = barRect.height || 36;
+
+    // 表格顶部滚出编辑区上方时，操作条贴在安全顶边居中悬浮
+    const rawTop = rect.top < 52 ? 50 : Math.max(50, rect.top - barH - 8);
+    const top = Math.min(rawTop, Math.max(50, window.innerHeight - barH - 10));
+    const left = Math.max(12, Math.min(rect.left + rect.width / 2 - barW / 2, window.innerWidth - barW - 12));
+
+    this.el.style.top = `${Math.round(top)}px`;
+    this.el.style.left = `${Math.round(left)}px`;
+    this.el.style.visibility = '';
   }
 
   public hide(): void {
+    this.resetDeleteConfirm();
     this.el.classList.add('hidden');
   }
+
+  public destroy(): void {
+    window.clearTimeout(this.confirmTimer);
+    this.confirmTimer = undefined;
+  }
 }
+
+type FormatKey = 'bold' | 'italic' | 'strike' | 'code' | 'link';
 
 export class BubbleToolbarController {
   private el: HTMLElement;
   private editor: Editor;
+  private mainRow: HTMLElement;
+  private linkRow: HTMLElement;
+  private linkInput: HTMLInputElement;
+  private linkClearBtn: HTMLButtonElement;
+  private formatButtons = new Map<FormatKey, HTMLButtonElement>();
+  private linkEditing = false;
+  private savedRange: { from: number; to: number } | null = null;
+  private hadLinkOnOpen = false;
+  private onDocMouseDown: (e: MouseEvent) => void;
 
   constructor(
     barEl: HTMLElement,
@@ -75,70 +189,285 @@ export class BubbleToolbarController {
     this.el = barEl;
     this.editor = editor;
     this.el.innerHTML = '';
-    const items: Array<{ label: string; title: string; run: () => void }> = [
-      { label: 'B', title: '加粗 (Ctrl+B)', run: () => this.editor.chain().focus().toggleBold().run() },
-      { label: 'I', title: '斜体 (Ctrl+I)', run: () => this.editor.chain().focus().toggleItalic().run() },
-      { label: 'S', title: '删除线', run: () => this.editor.chain().focus().toggleStrike().run() },
-      { label: '代码', title: '行内代码', run: () => this.editor.chain().focus().toggleCode().run() },
-      {
-        label: '链接',
-        title: '插入链接',
-        run: () => {
-          const url = window.prompt('输入链接地址：', 'https://');
-          if (url) this.editor.chain().focus().setLink({ href: url }).run();
-        },
-      },
-      {
-        label: '金句卡',
-        title: '用选中文字生成分享卡片',
-        run: () => {
-          const { from, to } = this.editor.state.selection;
-          callbacks.onCard(this.editor.state.doc.textBetween(from, to, '\n'));
-        },
-      },
-      /* 暂隐藏选区 AI 润色入口，后续优化后再开放
-      {
-        label: 'AI 润色',
-        title: 'AI 写作副驾（Alt+A）',
-        run: () => {
-          const { from, to } = this.editor.state.selection;
-          callbacks.onAi(this.editor.state.doc.textBetween(from, to, '\n'));
-        },
-      },
-      */
+
+    // 主工具条容器（保持按钮引用，点击格式按钮可连点叠加并实时高亮）
+    this.mainRow = document.createElement('div');
+    this.mainRow.className = 'bubble-main-row';
+    this.mainRow.style.display = 'contents';
+
+    const formatItems: Array<{
+      key: Exclude<FormatKey, 'link'>;
+      icon: IconName;
+      title: string;
+      run: () => void;
+    }> = [
+      { key: 'bold', icon: 'bold', title: '加粗 (Ctrl+B)', run: () => this.editor.chain().focus().toggleBold().run() },
+      { key: 'italic', icon: 'italic', title: '斜体 (Ctrl+I)', run: () => this.editor.chain().focus().toggleItalic().run() },
+      { key: 'strike', icon: 'strike', title: '删除线', run: () => this.editor.chain().focus().toggleStrike().run() },
+      { key: 'code', icon: 'code', title: '行内代码', run: () => this.editor.chain().focus().toggleCode().run() },
     ];
-    for (const item of items) {
+
+    for (const item of formatItems) {
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.textContent = item.label;
       btn.title = item.title;
+      btn.setAttribute('aria-label', item.title);
+      btn.innerHTML = iconSvg(item.icon, 14);
       btn.addEventListener('mousedown', (e) => {
         e.preventDefault();
         item.run();
-        this.hide();
+        this.syncActiveStates();
       });
-      this.el.appendChild(btn);
+      this.formatButtons.set(item.key, btn);
+      this.mainRow.appendChild(btn);
     }
+
+    const sep = document.createElement('span');
+    sep.className = 'bar-sep';
+    sep.setAttribute('aria-hidden', 'true');
+    this.mainRow.appendChild(sep);
+
+    const linkBtn = document.createElement('button');
+    linkBtn.type = 'button';
+    linkBtn.title = '插入或编辑链接';
+    linkBtn.setAttribute('aria-label', '插入或编辑链接');
+    linkBtn.innerHTML = iconSvg('link', 14);
+    linkBtn.addEventListener('mousedown', (e) => {
+      e.preventDefault();
+      this.enterLinkMode();
+    });
+    this.formatButtons.set('link', linkBtn);
+    this.mainRow.appendChild(linkBtn);
+
+    const cardBtn = document.createElement('button');
+    cardBtn.type = 'button';
+    cardBtn.title = '用选中文字生成分享卡片';
+    cardBtn.innerHTML = `${iconSvg('card', 14)}<span>金句卡</span>`;
+    cardBtn.addEventListener('mousedown', (e) => {
+      e.preventDefault();
+      const { from, to } = this.editor.state.selection;
+      const selected = this.editor.state.doc.textBetween(from, to, '\n');
+      this.hide();
+      callbacks.onCard(selected);
+    });
+    this.mainRow.appendChild(cardBtn);
+
+    // 内联链接输入行（彻底替代 window.prompt）
+    this.linkRow = document.createElement('div');
+    this.linkRow.className = 'bubble-link-row hidden';
+
+    this.linkInput = document.createElement('input');
+    this.linkInput.type = 'url';
+    this.linkInput.placeholder = 'https://...';
+    this.linkInput.setAttribute('aria-label', '链接地址');
+
+    const okBtn = document.createElement('button');
+    okBtn.type = 'button';
+    okBtn.className = 'active';
+    okBtn.title = '应用链接 (Enter)';
+    okBtn.innerHTML = `${iconSvg('check', 13)}<span>确定</span>`;
+
+    this.linkClearBtn = document.createElement('button');
+    this.linkClearBtn.type = 'button';
+    this.linkClearBtn.className = 'danger hidden';
+    this.linkClearBtn.title = '清除链接';
+    this.linkClearBtn.textContent = '清除链接';
+
+    const cancelBtn = document.createElement('button');
+    cancelBtn.type = 'button';
+    cancelBtn.title = '取消 (Esc)';
+    cancelBtn.textContent = '取消';
+
+    this.linkRow.append(this.linkInput, okBtn, this.linkClearBtn, cancelBtn);
+    this.el.append(this.mainRow, this.linkRow);
+
+    okBtn.addEventListener('mousedown', (e) => {
+      e.preventDefault();
+      this.applyLink();
+    });
+    this.linkClearBtn.addEventListener('mousedown', (e) => {
+      e.preventDefault();
+      this.removeLink();
+    });
+    cancelBtn.addEventListener('mousedown', (e) => {
+      e.preventDefault();
+      this.exitLinkMode(true);
+    });
+
+    this.linkRow.addEventListener('keydown', (e) => {
+      if (!this.linkEditing) return;
+      e.stopPropagation();
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        this.exitLinkMode(true);
+      } else if (e.key === 'Enter' && e.target === this.linkInput) {
+        e.preventDefault();
+        this.applyLink();
+      }
+    });
+
+    // 在链接编辑态下点击气泡外部时自动收起
+    this.onDocMouseDown = (e: MouseEvent) => {
+      if (!this.linkEditing) return;
+      const target = e.target as Node | null;
+      if (target && this.el.contains(target)) return;
+      this.hide();
+    };
+    document.addEventListener('mousedown', this.onDocMouseDown);
+
+    // 保留 callbacks.onAi 参数签名兼容外部调用
+    void callbacks.onAi;
+  }
+
+  private syncActiveStates(): void {
+    const keys: FormatKey[] = ['bold', 'italic', 'strike', 'code', 'link'];
+    for (const k of keys) {
+      const btn = this.formatButtons.get(k);
+      if (!btn) continue;
+      const active = this.editor.isActive(k);
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-pressed', String(active));
+    }
+  }
+
+  private enterLinkMode(): void {
+    const { from, to } = this.editor.state.selection;
+    this.savedRange = { from, to };
+    this.hadLinkOnOpen = this.editor.isActive('link');
+    const prevHref = String(this.editor.getAttributes('link').href || '');
+
+    this.linkEditing = true;
+    this.linkInput.value = prevHref;
+    this.linkClearBtn.classList.toggle('hidden', !this.hadLinkOnOpen);
+    this.mainRow.classList.add('hidden');
+    this.linkRow.classList.remove('hidden');
+
+    this.positionAt(from, to);
+    this.linkInput.focus();
+    if (prevHref) {
+      this.linkInput.select();
+    }
+  }
+
+  private exitLinkMode(refocusEditor: boolean): void {
+    const range = this.savedRange;
+    this.linkEditing = false;
+    this.linkRow.classList.add('hidden');
+    this.mainRow.classList.remove('hidden');
+
+    if (refocusEditor) {
+      if (range) {
+        this.editor.chain().focus().setTextSelection(range).run();
+      } else {
+        this.editor.commands.focus();
+      }
+      this.update();
+    }
+  }
+
+  private normalizeUrl(raw: string): string {
+    if (!raw) return '';
+    if (/^(https?:\/\/|mailto:|tel:|\/|#)/i.test(raw)) return raw;
+    if (/^[^\s]+\.[^\s]{2,}/.test(raw)) return `https://${raw}`;
+    return raw;
+  }
+
+  private applyLink(): void {
+    const raw = this.linkInput.value.trim();
+    const range = this.savedRange;
+    if (!raw) {
+      if (this.hadLinkOnOpen) {
+        this.removeLink();
+      } else {
+        this.exitLinkMode(true);
+      }
+      return;
+    }
+
+    const href = this.normalizeUrl(raw);
+    const chain = this.editor.chain().focus();
+    if (range) {
+      chain.setTextSelection(range);
+    }
+    chain.setLink({ href }).run();
+    this.exitLinkMode(true);
+  }
+
+  private removeLink(): void {
+    const range = this.savedRange;
+    const chain = this.editor.chain().focus();
+    if (range) {
+      chain.setTextSelection(range);
+    }
+    chain.extendMarkRange('link').unsetLink().run();
+    this.exitLinkMode(true);
+  }
+
+  private positionAt(from: number, to: number): void {
+    const { view } = this.editor;
+    const start = view.coordsAtPos(from);
+    const end = view.coordsAtPos(to);
+
+    let selTop = Math.min(start.top, end.top);
+    let selBottom = Math.max(start.bottom, end.bottom);
+    let midX = (start.left + end.left) / 2;
+
+    const domSel = window.getSelection();
+    if (domSel && domSel.rangeCount > 0) {
+      const rRect = domSel.getRangeAt(0).getBoundingClientRect();
+      if (rRect.width > 0 || rRect.height > 0) {
+        selTop = rRect.top;
+        selBottom = rRect.bottom;
+        midX = rRect.left + rRect.width / 2;
+      }
+    }
+
+    this.el.style.visibility = 'hidden';
+    this.el.classList.remove('hidden');
+    const barRect = this.el.getBoundingClientRect();
+    const barW = barRect.width || 240;
+    const barH = barRect.height || 36;
+
+    const left = Math.max(12, Math.min(midX - barW / 2, window.innerWidth - barW - 12));
+    // 选区上方扣除顶栏 40px 后的可用空间不足 48px 时智能翻转到下方
+    const spaceAbove = selTop - 40;
+    let top = spaceAbove < 48 ? selBottom + 8 : selTop - barH - 8;
+    if (top + barH > window.innerHeight - 12) {
+      top = Math.max(46, selTop - barH - 8);
+    }
+    top = Math.max(46, Math.min(top, window.innerHeight - barH - 12));
+
+    this.el.style.top = `${Math.round(top)}px`;
+    this.el.style.left = `${Math.round(left)}px`;
+    this.el.style.visibility = '';
   }
 
   public update(): void {
-    const { state, view } = this.editor;
+    if (this.linkEditing) return;
+    const { state } = this.editor;
     const { from, to, empty } = state.selection;
-    if (empty || this.editor.isActive('codeBlock') || this.editor.isActive('table')) {
+    if (
+      empty ||
+      !(state.selection instanceof TextSelection) ||
+      this.editor.isActive('codeBlock') ||
+      this.editor.isActive('table')
+    ) {
       this.hide();
       return;
     }
-    const start = view.coordsAtPos(from);
-    const end = view.coordsAtPos(to);
-    const midX = (start.left + end.left) / 2;
-    const top = Math.max(46, Math.min(start.top, end.top) - 42);
-    const left = Math.max(12, Math.min(midX - 150, window.innerWidth - 330));
-    this.el.style.top = `${top}px`;
-    this.el.style.left = `${left}px`;
-    this.el.classList.remove('hidden');
+    this.syncActiveStates();
+    this.positionAt(from, to);
   }
 
   public hide(): void {
+    this.linkEditing = false;
+    this.savedRange = null;
+    this.linkRow.classList.add('hidden');
+    this.mainRow.classList.remove('hidden');
     this.el.classList.add('hidden');
+  }
+
+  public destroy(): void {
+    document.removeEventListener('mousedown', this.onDocMouseDown);
   }
 }

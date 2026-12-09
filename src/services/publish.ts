@@ -17,6 +17,7 @@ import {
 import type { JSONContent } from '@tiptap/core';
 import { markdownToCleanHtml } from './markdown';
 import { bridge, resolveLocalFilePath } from './bridge';
+import { migrateSkinId, type SkinId } from '../styles/skins';
 
 export type PublishPlatform = 'wechat' | 'zhihu' | 'juejin';
 export type PublishThemeKey = 'blue' | 'simple' | 'tech';
@@ -176,55 +177,123 @@ export async function copyRichHtml(html: string, plain: string): Promise<boolean
 interface CardPalette {
   bg: string;
   cardBg: string;
+  cardGradient?: [string, string];
   border: string;
+  divider: string;
   accent: string;
   text: string;
   muted: string;
+  shadow: string;
+  radius: number;
+  borderWidth: number;
   font: string;
-  hardShadow?: boolean;
   paperDots?: boolean;
 }
 
-const CARD_PALETTES: Record<string, CardPalette> = {
-  zen: {
-    bg: '#e9e2d0',
-    cardBg: '#f9f6ee',
-    border: '#d6ccb4',
-    accent: '#b83b26',
-    text: '#242924',
-    muted: '#7a796e',
-    font: '"Songti SC", "STSong", "Noto Serif CJK SC", SimSun, Georgia, serif',
+const CARD_PALETTES: Record<SkinId, CardPalette> = {
+  porcelain: {
+    bg: '#EEF3FB',
+    cardBg: '#FFFFFF',
+    border: '#DCE4F2',
+    divider: '#E6ECF7',
+    accent: '#2553E8',
+    text: '#131B2E',
+    muted: '#687693',
+    shadow: 'rgba(15, 28, 63, 0.12)',
+    radius: 18,
+    borderWidth: 2,
+    font: '"Inter", -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif',
+  },
+  paper: {
+    bg: '#EFE9DB',
+    cardBg: '#FFFDF8',
+    border: '#E0D6C3',
+    divider: '#EAE2D2',
+    accent: '#B33F2C',
+    text: '#26221E',
+    muted: '#827769',
+    shadow: 'rgba(62, 46, 25, 0.12)',
+    radius: 14,
+    borderWidth: 2,
+    font: '"LXGW WenKai", "Source Han Serif SC", "Noto Serif CJK SC", "Songti SC", Georgia, serif',
     paperDots: true,
   },
-  nordic: {
-    bg: '#eef2f9',
-    cardBg: '#ffffff',
-    border: '#dfe5f0',
-    accent: '#3b5bf5',
-    text: '#181d27',
-    muted: '#6c7484',
-    font: '-apple-system, "PingFang SC", "Microsoft YaHei", sans-serif',
+  editorial: {
+    bg: '#F2F1EC',
+    cardBg: '#FCFBF8',
+    border: '#D6D4CA',
+    divider: '#E3E1D8',
+    accent: '#0B4BFF',
+    text: '#111318',
+    muted: '#666A73',
+    shadow: 'rgba(17, 19, 24, 0.08)',
+    radius: 4,
+    borderWidth: 2,
+    font: '"Helvetica Neue", "Inter", "PingFang SC", "Microsoft YaHei", sans-serif',
   },
-  graphite: {
-    bg: '#0c0e12',
-    cardBg: '#181b22',
-    border: '#2c313d',
-    accent: '#5593ff',
-    text: '#eef0f5',
-    muted: '#8c93a3',
-    font: '-apple-system, "PingFang SC", "Microsoft YaHei", sans-serif',
+  midnight: {
+    bg: '#0B101D',
+    cardBg: '#131C31',
+    cardGradient: ['#192644', '#0F1629'],
+    border: 'rgba(138, 182, 255, 0.32)',
+    divider: 'rgba(138, 182, 255, 0.20)',
+    accent: '#7EB3FF',
+    text: '#ECF2FF',
+    muted: '#93A7D1',
+    shadow: 'rgba(2, 5, 18, 0.62)',
+    radius: 18,
+    borderWidth: 2,
+    font: '"Inter", -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif',
   },
-  swiss: {
-    bg: '#f2f4f8',
-    cardBg: '#ffffff',
-    border: '#000000',
-    accent: '#0038ff',
-    text: '#000000',
-    muted: '#4a5160',
-    font: '"Helvetica Neue", "PingFang SC", "Microsoft YaHei", sans-serif',
-    hardShadow: true,
+  obsidian: {
+    bg: '#141416',
+    cardBg: '#1E1E22',
+    border: '#323239',
+    divider: '#2E2E34',
+    accent: '#709EFF',
+    text: '#E7E7EB',
+    muted: '#8F8F9B',
+    shadow: 'rgba(0, 0, 0, 0.56)',
+    radius: 16,
+    borderWidth: 2,
+    font: '"Inter", -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif',
+  },
+  dusk: {
+    bg: '#181410',
+    cardBg: '#241F1A',
+    border: '#3E352B',
+    divider: '#383027',
+    accent: '#D6945A',
+    text: '#EAE0D2',
+    muted: '#9E9180',
+    shadow: 'rgba(6, 4, 2, 0.58)',
+    radius: 16,
+    borderWidth: 2,
+    font: '"LXGW WenKai", "Source Han Serif SC", "PingFang SC", "Microsoft YaHei", sans-serif',
   },
 };
+
+function traceRoundedRect(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number
+): void {
+  const radius = Math.max(0, Math.min(r, w / 2, h / 2));
+  ctx.beginPath();
+  ctx.moveTo(x + radius, y);
+  ctx.lineTo(x + w - radius, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + radius);
+  ctx.lineTo(x + w, y + h - radius);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - radius, y + h);
+  ctx.lineTo(x + radius, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - radius);
+  ctx.lineTo(x, y + radius);
+  ctx.quadraticCurveTo(x, y, x + radius, y);
+  ctx.closePath();
+}
 
 const NO_LINE_START = new Set([...'，。、！？；：）》】”’,.!?;:)']);
 
@@ -263,7 +332,8 @@ export function renderQuoteCard(
   author: string,
   skinKey: string
 ): void {
-  const pal = CARD_PALETTES[skinKey] || CARD_PALETTES.zen;
+  const resolvedSkin = migrateSkinId(skinKey);
+  const pal = CARD_PALETTES[resolvedSkin];
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
 
@@ -277,7 +347,7 @@ export function renderQuoteCard(
   ctx.fillRect(0, 0, W, H);
 
   if (pal.paperDots) {
-    ctx.fillStyle = 'rgba(150, 136, 106, 0.25)';
+    ctx.fillStyle = 'rgba(130, 114, 86, 0.14)';
     for (let x = 24; x < W; x += 28) {
       for (let y = 24; y < H; y += 28) {
         ctx.fillRect(x, y, 2, 2);
@@ -291,30 +361,37 @@ export function renderQuoteCard(
   const cw = W - pad * 2;
   const ch = H - pad * 2;
 
-  if (pal.hardShadow) {
-    ctx.fillStyle = '#000000';
-    ctx.fillRect(cx + 14, cy + 14, cw, ch);
-  } else {
-    ctx.save();
-    ctx.shadowColor = 'rgba(15, 23, 42, 0.14)';
-    ctx.shadowBlur = 36;
-    ctx.shadowOffsetY = 16;
-    ctx.fillStyle = pal.cardBg;
-    ctx.fillRect(cx, cy, cw, ch);
-    ctx.restore();
-  }
-
+  // 柔和外投影
+  ctx.save();
+  ctx.shadowColor = pal.shadow;
+  ctx.shadowBlur = 36;
+  ctx.shadowOffsetY = 16;
+  traceRoundedRect(ctx, cx, cy, cw, ch, pal.radius);
   ctx.fillStyle = pal.cardBg;
-  ctx.fillRect(cx, cy, cw, ch);
+  ctx.fill();
+  ctx.restore();
+
+  // 卡片主体底色（深靛皮肤支持陶瓷渐变）
+  traceRoundedRect(ctx, cx, cy, cw, ch, pal.radius);
+  if (pal.cardGradient) {
+    const grad = ctx.createLinearGradient(cx, cy, cx + cw, cy + ch);
+    grad.addColorStop(0, pal.cardGradient[0]);
+    grad.addColorStop(1, pal.cardGradient[1]);
+    ctx.fillStyle = grad;
+  } else {
+    ctx.fillStyle = pal.cardBg;
+  }
+  ctx.fill();
+
   ctx.strokeStyle = pal.border;
-  ctx.lineWidth = pal.hardShadow ? 4 : 2;
-  ctx.strokeRect(cx, cy, cw, ch);
+  ctx.lineWidth = pal.borderWidth;
+  ctx.stroke();
 
-  // 顶部色条与引号
+  // 顶部引线标尺与引号
   ctx.fillStyle = pal.accent;
-  ctx.fillRect(cx + 68, cy + 72, 64, 8);
+  ctx.fillRect(cx + 68, cy + 72, 64, 6);
 
-  ctx.font = `700 84px Georgia, serif`;
+  ctx.font = '700 84px Georgia, serif';
   ctx.fillStyle = pal.accent;
   ctx.fillText('“', cx + 62, cy + 188);
 
@@ -333,7 +410,7 @@ export function renderQuoteCard(
   }
 
   // 底部署名与日期
-  ctx.strokeStyle = pal.border;
+  ctx.strokeStyle = pal.divider;
   ctx.lineWidth = 1.5;
   ctx.beginPath();
   ctx.moveTo(cx + 68, cy + ch - 132);

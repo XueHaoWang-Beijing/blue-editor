@@ -326,7 +326,8 @@ mod semver_tests {
 
 #[cfg(test)]
 mod window_chrome_tests {
-    use super::{rgb_to_colorref, skin_default_chrome};
+    use super::{chrome_border_color, resolve_startup_skin, rgb_to_colorref, skin_default_chrome};
+    use serde_json::json;
 
     #[test]
     fn colorref_keeps_bgr_byte_order() {
@@ -339,24 +340,91 @@ mod window_chrome_tests {
 
     #[test]
     fn skin_chrome_matches_builtin_themes() {
+        // 新版 6 套皮肤
         assert_eq!(
-            skin_default_chrome("nordic"),
-            ([0xf7, 0xf8, 0xfa], [0x18, 0x1d, 0x27], false)
+            skin_default_chrome("porcelain"),
+            ([0xf1, 0xf5, 0xfb], [0x13, 0x1b, 0x2e], false)
         );
         assert_eq!(
-            skin_default_chrome("zen"),
-            ([0xee, 0xe8, 0xda], [0x24, 0x29, 0x24], false)
+            skin_default_chrome("paper"),
+            ([0xf1, 0xec, 0xe0], [0x26, 0x22, 0x1e], false)
         );
         assert_eq!(
-            skin_default_chrome("graphite"),
-            ([0x17, 0x1a, 0x20], [0xec, 0xee, 0xf2], true)
+            skin_default_chrome("editorial"),
+            ([0xf2, 0xf1, 0xec], [0x11, 0x13, 0x18], false)
         );
         assert_eq!(
-            skin_default_chrome("swiss"),
-            ([0xf1, 0xf3, 0xf7], [0x00, 0x00, 0x00], false)
+            skin_default_chrome("midnight"),
+            ([0x10, 0x17, 0x28], [0xe7, 0xee, 0xfc], true)
         );
-        // 未知皮肤回退北欧
-        assert_eq!(skin_default_chrome("unknown"), skin_default_chrome("nordic"));
+        assert_eq!(
+            skin_default_chrome("obsidian"),
+            ([0x1b, 0x1b, 0x1e], [0xe7, 0xe7, 0xeb], true)
+        );
+        assert_eq!(
+            skin_default_chrome("dusk"),
+            ([0x21, 0x1d, 0x19], [0xea, 0xe0, 0xd2], true)
+        );
+        // 旧版 4 套皮肤兼容映射
+        assert_eq!(skin_default_chrome("nordic"), skin_default_chrome("porcelain"));
+        assert_eq!(skin_default_chrome("zen"), skin_default_chrome("paper"));
+        assert_eq!(skin_default_chrome("swiss"), skin_default_chrome("editorial"));
+        assert_eq!(skin_default_chrome("graphite"), skin_default_chrome("obsidian"));
+        // 未知皮肤回退青瓷
+        assert_eq!(skin_default_chrome("unknown"), skin_default_chrome("porcelain"));
+    }
+
+    #[test]
+    fn border_color_mixes_bg_and_text() {
+        // 亮色按 12% 混合，暗色按 16% 混合，并输出 COLORREF 字节序
+        assert_eq!(
+            chrome_border_color([200, 200, 200], [100, 100, 100], false),
+            rgb_to_colorref(188, 188, 188)
+        );
+        assert_eq!(
+            chrome_border_color([0, 0, 0], [100, 200, 50], true),
+            rgb_to_colorref(16, 32, 8)
+        );
+    }
+
+    #[test]
+    fn startup_skin_respects_theme_mode_and_defaults() {
+        assert_eq!(resolve_startup_skin(&json!({}), Some(true)), "porcelain");
+        assert_eq!(
+            resolve_startup_skin(&json!({ "skin": "paper" }), Some(true)),
+            "paper"
+        );
+        // 跟随系统深浅色时分别启用对应首选皮肤
+        assert_eq!(
+            resolve_startup_skin(&json!({ "themeMode": "system" }), Some(false)),
+            "porcelain"
+        );
+        assert_eq!(
+            resolve_startup_skin(&json!({ "themeMode": "system" }), Some(true)),
+            "midnight"
+        );
+        assert_eq!(
+            resolve_startup_skin(
+                &json!({ "themeMode": "system", "lightSkin": "editorial", "darkSkin": "dusk" }),
+                Some(false)
+            ),
+            "editorial"
+        );
+        assert_eq!(
+            resolve_startup_skin(
+                &json!({ "themeMode": "system", "lightSkin": "editorial", "darkSkin": "dusk" }),
+                Some(true)
+            ),
+            "dusk"
+        );
+        // 读取不到系统深浅色时安全回退亮色首选
+        assert_eq!(
+            resolve_startup_skin(
+                &json!({ "themeMode": "system", "lightSkin": "paper" }),
+                None
+            ),
+            "paper"
+        );
     }
 }
 
@@ -860,18 +928,58 @@ fn rgb_to_colorref(r: u8, g: u8, b: u8) -> u32 {
     (u32::from(b) << 16) | (u32::from(g) << 8) | u32::from(r)
 }
 
-/// 内置四套皮肤的 #topbar 默认底色 / 文字色与深浅标记，需与 src/styles/themes.css 保持一致
+/// 计算与当前皮肤协调的 1px 原生窗口边框颜色（GDI COLORREF）
+/// 浅色皮肤向文字方向混入 12%，深色皮肤混入 16%，避免无边框窗口出现刺眼白边或死黑边
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn chrome_border_color(bg: [u8; 3], text: [u8; 3], is_dark: bool) -> u32 {
+    let ratio: u32 = if is_dark { 16 } else { 12 };
+    let mix = |a: u8, b: u8| -> u8 {
+        ((u32::from(a) * (100 - ratio) + u32::from(b) * ratio + 50) / 100) as u8
+    };
+    rgb_to_colorref(mix(bg[0], text[0]), mix(bg[1], text[1]), mix(bg[2], text[2]))
+}
+
+/// 内置六套皮肤（含旧版名称兼容映射）的顶栏默认底色 / 文字色与深浅标记，需与 src/styles/themes.css 保持一致
 fn skin_default_chrome(skin: &str) -> ([u8; 3], [u8; 3], bool) {
     match skin {
-        // 宣墨：--ui-panel #eee8da / --ui-text #242924
-        "zen" => ([0xee, 0xe8, 0xda], [0x24, 0x29, 0x24], false),
-        // 石墨：--ui-panel #171a20 / --ui-text #eceef2
-        "graphite" => ([0x17, 0x1a, 0x20], [0xec, 0xee, 0xf2], true),
-        // 硬蓝：--ui-panel #f1f3f7 / --ui-text #000000
-        "swiss" => ([0xf1, 0xf3, 0xf7], [0x00, 0x00, 0x00], false),
-        // 北欧及未知值：:root 的 --ui-panel #f7f8fa / --ui-text #181d27
-        _ => ([0xf7, 0xf8, 0xfa], [0x18, 0x1d, 0x27], false),
+        // 笺纸 / 旧版宣墨：--ui-panel #f1ece0 / --ui-text #26221e
+        "paper" | "zen" => ([0xf1, 0xec, 0xe0], [0x26, 0x22, 0x1e], false),
+        // 刊物 / 旧版硬蓝：--ui-panel #f2f1ec / --ui-text #111318
+        "editorial" | "swiss" => ([0xf2, 0xf1, 0xec], [0x11, 0x13, 0x18], false),
+        // 深靛：--ui-panel #101728 / --ui-text #e7eefc
+        "midnight" => ([0x10, 0x17, 0x28], [0xe7, 0xee, 0xfc], true),
+        // 玄石 / 旧版石墨：--ui-panel #1b1b1e / --ui-text #e7e7eb
+        "obsidian" | "graphite" => ([0x1b, 0x1b, 0x1e], [0xe7, 0xe7, 0xeb], true),
+        // 松烟：--ui-panel #211d19 / --ui-text #eae0d2
+        "dusk" => ([0x21, 0x1d, 0x19], [0xea, 0xe0, 0xd2], true),
+        // 青瓷 / 旧版北欧及未知值默认兜底：--ui-panel #f1f5fb / --ui-text #131b2e
+        _ => ([0xf1, 0xf5, 0xfb], [0x13, 0x1b, 0x2e], false),
     }
+}
+
+/// 按设置内容与当前系统深浅主题推算启动首帧应选用的皮肤名称
+fn resolve_startup_skin(settings: &serde_json::Value, system_is_dark: Option<bool>) -> String {
+    let str_field = |key: &str| -> Option<String> {
+        settings
+            .get(key)
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+    };
+    let mode = str_field("themeMode");
+    if mode.as_deref() == Some("system") {
+        return if system_is_dark == Some(true) {
+            str_field("darkSkin").unwrap_or_else(|| "midnight".to_string())
+        } else {
+            str_field("lightSkin").unwrap_or_else(|| "porcelain".to_string())
+        };
+    }
+    str_field("skin").unwrap_or_else(|| match mode.as_deref() {
+        Some("dark") => str_field("darkSkin").unwrap_or_else(|| "midnight".to_string()),
+        Some("light") => str_field("lightSkin").unwrap_or_else(|| "porcelain".to_string()),
+        _ => "porcelain".to_string(),
+    })
 }
 
 #[cfg(target_os = "windows")]
@@ -885,9 +993,9 @@ extern "system" {
     ) -> i32;
 }
 
-/// 把皮肤颜色刷到原生窗口：深浅主题按钮、窗口兜底底色，Windows 再精修标题栏
+/// 把皮肤颜色刷到原生窗口：深浅主题标记、窗口兜底底色；Windows 同步圆角、边框色与标题栏颜色
 fn apply_window_chrome(window: &tauri::WebviewWindow, bg: [u8; 3], text: [u8; 3], is_dark: bool) {
-    // 跨平台：Windows 与 macOS 都能据此切换深/浅色标题栏按钮
+    // 跨平台：Windows 与 macOS 都能据此切换深/浅色原生控件与系统菜单色调
     let _ = window.set_theme(Some(if is_dark {
         tauri::Theme::Dark
     } else {
@@ -899,19 +1007,36 @@ fn apply_window_chrome(window: &tauri::WebviewWindow, bg: [u8; 3], text: [u8; 3]
     #[cfg(target_os = "windows")]
     {
         const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
+        const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
+        const DWMWCP_ROUND: u32 = 2;
+        const DWMWA_BORDER_COLOR: u32 = 34;
         const DWMWA_CAPTION_COLOR: u32 = 35;
         const DWMWA_TEXT_COLOR: u32 = 36;
         if let Ok(hwnd) = window.hwnd() {
             let dark: i32 = if is_dark { 1 } else { 0 };
+            let corner: u32 = DWMWCP_ROUND;
+            let border = chrome_border_color(bg, text, is_dark);
             let caption = rgb_to_colorref(bg[0], bg[1], bg[2]);
             let text_color = rgb_to_colorref(text[0], text[1], text[2]);
-            // Win10 不支持 35/36 时返回非 0 HRESULT，静默忽略，绝不打断启动或切肤
+            // Win10 不支持 33/34/35/36 时返回非 0 HRESULT，静默忽略，绝不打断启动或切肤
             unsafe {
                 let _ = DwmSetWindowAttribute(
                     hwnd.0,
                     DWMWA_USE_IMMERSIVE_DARK_MODE,
                     &dark as *const i32 as *const core::ffi::c_void,
                     std::mem::size_of::<i32>() as u32,
+                );
+                let _ = DwmSetWindowAttribute(
+                    hwnd.0,
+                    DWMWA_WINDOW_CORNER_PREFERENCE,
+                    &corner as *const u32 as *const core::ffi::c_void,
+                    std::mem::size_of::<u32>() as u32,
+                );
+                let _ = DwmSetWindowAttribute(
+                    hwnd.0,
+                    DWMWA_BORDER_COLOR,
+                    &border as *const u32 as *const core::ffi::c_void,
+                    std::mem::size_of::<u32>() as u32,
                 );
                 let _ = DwmSetWindowAttribute(
                     hwnd.0,
@@ -1041,24 +1166,41 @@ fn themes_create_template_in_dir(dir: &Path) -> Result<CustomThemeMeta, String> 
     let id = "custom-template";
     let path = theme_file_in_dir(dir, id)?;
     if !path.exists() {
-        let template = r##"/* Blue Editor 自定义 CSS 主题示例
-   保存到本机应用数据目录 themes/ 下即可在设置中心选用。
-   下列变量会覆盖当前基础皮肤；只写需要的项也可以。 */
+        let template = r##"/* Blue Editor 自定义 CSS 主题示例（适配新版 Token 与向后兼容旧变量）
+   保存到本机应用数据目录 themes/ 下即可在调色盘或设置中心选用。
+   若做暗色主题，请加上 color-scheme: dark; ，界面滚动条与表单会自动切到暗色。 */
 :root {
-  --ui-bg: #ffffff;
-  --ui-panel: #f7f8fa;
+  color-scheme: light;
+
+  /* 表面与边框 */
+  --ui-bg: #fbfdff;
+  --ui-panel: #f1f5fb;
   --ui-card: #ffffff;
-  --ui-border: #e8ecf1;
-  --ui-text: #181d27;
-  --ui-text2: #535862;
+  --ui-float: rgba(255, 255, 255, 0.88);
+  --ui-border: rgba(25, 48, 94, 0.085);
+  --ui-border2: rgba(25, 48, 94, 0.16);
+
+  /* 文字与强调色 */
+  --ui-text: #131b2e;
+  --ui-text2: #4a5670;
   --ui-accent: #1f7a5c;
-  --ui-code-bg: #f6f8fb;
-  --font-body: "PingFang SC", "Microsoft YaHei", sans-serif;
+  --ui-accent-soft: rgba(31, 122, 92, 0.10);
+  --ui-code-bg: #f4f7fc;
+
+  /* 字体与圆角（同时保留 --font-body 以兼容旧版主题写法） */
+  --font-ui: "Inter", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --font-body: var(--font-ui);
+  --font-editor: var(--font-body);
+  --editor-line-height: 1.85;
+  --ui-radius: 8px;
+
+  /* 可选：代码语法高亮色位（--hljs-comment / keyword / string / title / number / type / attr / punct） */
+  /* --hljs-keyword: #c42b5b; */
 }
 
-/* 正文区排版：例如更宽松的行距与字距 */
+/* 正文区排版：例如微调字距与行高 */
 .ProseMirror {
-  line-height: 1.85;
+  line-height: var(--editor-line-height, 1.85);
   letter-spacing: 0.01em;
 }
 "##;
@@ -1713,14 +1855,31 @@ pub fn run() {
                 app.set_menu(menu)?;
             }
 
-            // 启动首帧即按已保存皮肤刷一次原生标题栏，避免弹出瞬间露出系统强调色
+            // 分平台初始化原生窗口框架，并在启动首帧按已保存皮肤刷色避免闪白或露系统强调色
             if let Some(win) = app.get_webview_window("main") {
-                let skin = settings_file(app.handle())
+                // macOS 兜底确保保留原生红绿灯一体式顶栏（主配置亦在 tauri.macos.conf.json 中声明）
+                #[cfg(target_os = "macos")]
+                {
+                    let _ = win.set_decorations(true);
+                    let _ = win.set_title_bar_style(tauri::TitleBarStyle::Overlay);
+                }
+                // Windows 无边框窗口显式开启原生阴影与圆角（Win10 不支持圆角时由 DWM 静默忽略）
+                #[cfg(target_os = "windows")]
+                {
+                    let _ = win.set_shadow(true);
+                }
+
+                // 注意：必须在 apply_window_chrome 覆盖窗口主题前先读取系统当前深浅模式
+                let system_is_dark = win
+                    .theme()
+                    .ok()
+                    .map(|t| matches!(t, tauri::Theme::Dark));
+                let settings = settings_file(app.handle())
                     .ok()
                     .and_then(|f| fs::read_to_string(f).ok())
                     .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
-                    .and_then(|v| v.get("skin").and_then(|s| s.as_str()).map(str::to_string))
-                    .unwrap_or_else(|| "nordic".to_string());
+                    .unwrap_or_else(|| serde_json::json!({}));
+                let skin = resolve_startup_skin(&settings, system_is_dark);
                 let (bg, text, is_dark) = skin_default_chrome(&skin);
                 apply_window_chrome(&win, bg, text, is_dark);
             }

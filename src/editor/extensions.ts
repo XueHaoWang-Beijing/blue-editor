@@ -9,12 +9,36 @@ import { common, createLowlight } from 'lowlight';
 import katex from 'katex';
 import { resolveImageDisplaySrc } from '../services/bridge';
 import { decodeRawHtmlB64, renderRawHtmlPreview } from '../services/markdown';
+import { iconSvg } from '../utils/icons';
 
 export const lowlight = createLowlight(common);
 
 const CODE_LANGS = [
-  '', 'javascript', 'typescript', 'python', 'bash', 'yaml', 'json',
-  'html', 'css', 'rust', 'go', 'java', 'c', 'cpp', 'sql', 'markdown', 'plaintext',
+  '',
+  'javascript',
+  'typescript',
+  'python',
+  'bash',
+  'shell',
+  'yaml',
+  'json',
+  'html',
+  'css',
+  'scss',
+  'rust',
+  'go',
+  'java',
+  'c',
+  'cpp',
+  'csharp',
+  'php',
+  'ruby',
+  'swift',
+  'kotlin',
+  'sql',
+  'markdown',
+  'xml',
+  'plaintext',
 ];
 
 function renderLatex(el: HTMLElement, latex: string, displayMode: boolean) {
@@ -28,6 +52,175 @@ function renderLatex(el: HTMLElement, latex: string, displayMode: boolean) {
     el.textContent = latex;
   }
 }
+
+interface MathPopoverSession {
+  anchor: HTMLElement;
+  displayMode: boolean;
+  onSave: (latex: string) => void;
+  onCancel?: () => void;
+}
+
+/**
+ * 原位公式编辑浮层单实例控制器：避免重复绑定事件，支持实时 KaTeX 预览与上下翻转定位
+ */
+const mathPopoverCtrl = (() => {
+  let initialized = false;
+  let session: MathPopoverSession | null = null;
+  let popoverEl: HTMLElement | null = null;
+  let titleEl: HTMLElement | null = null;
+  let inputEl: HTMLTextAreaElement | null = null;
+  let previewEl: HTMLElement | null = null;
+  let saveBtn: HTMLButtonElement | null = null;
+  let cancelBtn: HTMLButtonElement | null = null;
+
+  const renderPreview = () => {
+    if (!previewEl || !inputEl) return;
+    const raw = inputEl.value.trim();
+    if (!raw) {
+      previewEl.innerHTML = '';
+      const tip = document.createElement('span');
+      tip.style.cssText = 'color:var(--ui-muted);font-size:12px';
+      tip.textContent = session?.displayMode ? '输入 LaTeX 公式实时预览；留空保存将移除公式' : '输入行内公式实时预览；留空保存将移除公式';
+      previewEl.appendChild(tip);
+      return;
+    }
+    try {
+      katex.render(raw, previewEl, {
+        displayMode: Boolean(session?.displayMode),
+        throwOnError: true,
+        strict: false,
+      });
+    } catch {
+      previewEl.innerHTML = '';
+      const err = document.createElement('span');
+      err.style.cssText = 'color:var(--ui-muted);font-size:12px';
+      err.textContent = 'LaTeX 语法有误，请检查括号或命令拼写';
+      previewEl.appendChild(err);
+    }
+  };
+
+  const close = (restoreFocus: boolean) => {
+    const prev = session;
+    session = null;
+    popoverEl?.classList.add('hidden');
+    if (restoreFocus) prev?.onCancel?.();
+  };
+
+  const commit = () => {
+    if (!session || !inputEl) return;
+    const val = inputEl.value;
+    const current = session;
+    session = null;
+    popoverEl?.classList.add('hidden');
+    current.onSave(val);
+  };
+
+  const ensureDom = (): boolean => {
+    popoverEl = document.getElementById('math-popover');
+    titleEl = document.getElementById('math-pop-title');
+    inputEl = document.getElementById('math-input') as HTMLTextAreaElement | null;
+    previewEl = document.getElementById('math-preview');
+    saveBtn = document.getElementById('math-save') as HTMLButtonElement | null;
+    cancelBtn = document.getElementById('math-cancel') as HTMLButtonElement | null;
+    if (!popoverEl || !titleEl || !inputEl || !previewEl || !saveBtn || !cancelBtn) {
+      return false;
+    }
+
+    if (!initialized) {
+      initialized = true;
+      inputEl.addEventListener('input', renderPreview);
+      inputEl.addEventListener('keydown', (e) => {
+        if (!session) return;
+        e.stopPropagation();
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          close(true);
+        } else if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+          e.preventDefault();
+          commit();
+        }
+      });
+
+      saveBtn.addEventListener('mousedown', (e) => e.preventDefault());
+      saveBtn.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        commit();
+      });
+
+      cancelBtn.addEventListener('mousedown', (e) => e.preventDefault());
+      cancelBtn.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        close(true);
+      });
+
+      document.addEventListener('mousedown', (e) => {
+        if (!session || !popoverEl) return;
+        const target = e.target;
+        if (target instanceof globalThis.Node && popoverEl.contains(target)) return;
+        // 点击公式节点自身时交由节点点击逻辑切换或关闭，不提前抢断
+        if (target instanceof Element && target.closest('.math-inline, .math-block')) return;
+        close(false);
+      });
+
+      document.addEventListener('keydown', (e) => {
+        if (!session) return;
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          e.stopPropagation();
+          close(true);
+        }
+      });
+    }
+
+    return true;
+  };
+
+  const positionAt = (anchor: HTMLElement) => {
+    if (!popoverEl) return;
+    popoverEl.style.visibility = 'hidden';
+    popoverEl.classList.remove('hidden');
+
+    const popRect = popoverEl.getBoundingClientRect();
+    const popW = popRect.width || 356;
+    const popH = popRect.height || 230;
+    const anchorRect = anchor.getBoundingClientRect();
+
+    const belowTop = anchorRect.bottom + 8;
+    const aboveTop = anchorRect.top - popH - 8;
+    let top = belowTop;
+    if (belowTop + popH > window.innerHeight - 12 && aboveTop >= 46) {
+      top = aboveTop;
+    }
+    top = Math.max(46, Math.min(top, window.innerHeight - popH - 12));
+
+    const centerLeft = anchorRect.left + anchorRect.width / 2 - popW / 2;
+    const left = Math.max(12, Math.min(centerLeft, window.innerWidth - popW - 12));
+
+    popoverEl.style.left = `${Math.round(left)}px`;
+    popoverEl.style.top = `${Math.round(top)}px`;
+    popoverEl.style.visibility = '';
+  };
+
+  return {
+    open(next: MathPopoverSession, initialLatex: string) {
+      if (!ensureDom() || !titleEl || !inputEl) return;
+      session = next;
+      titleEl.textContent = next.displayMode ? '块级 LaTeX 公式' : '行内 LaTeX 公式';
+      inputEl.value = initialLatex;
+      renderPreview();
+      positionAt(next.anchor);
+      inputEl.focus();
+      inputEl.select();
+    },
+    closeIfAnchor(anchor: HTMLElement) {
+      if (session?.anchor === anchor) {
+        close(false);
+      }
+    },
+  };
+})();
 
 /** 行内数学公式：$E=mc^2$ 所见即所得，点击原地编辑 */
 export const MathInline = Node.create({
@@ -66,6 +259,7 @@ export const MathInline = Node.create({
 
   addNodeView() {
     return ({ node, editor, getPos }) => {
+      let currentNode = node;
       const dom = document.createElement('span');
       dom.className = 'math-inline';
       dom.contentEditable = 'false';
@@ -76,27 +270,40 @@ export const MathInline = Node.create({
       dom.addEventListener('click', (e) => {
         e.preventDefault();
         e.stopPropagation();
-        const next = window.prompt('编辑行内 LaTeX 公式：', currentLatex);
-        if (next === null) return;
-        const pos = typeof getPos === 'function' ? getPos() : null;
-        if (pos === null) return;
-        const trimmed = next.trim();
-        if (!trimmed) {
-          editor.chain().focus().deleteRange({ from: pos, to: pos + node.nodeSize }).run();
-        } else {
-          editor.view.dispatch(
-            editor.state.tr.setNodeMarkup(pos, undefined, { ...node.attrs, latex: trimmed })
-          );
-        }
+        mathPopoverCtrl.open(
+          {
+            anchor: dom,
+            displayMode: false,
+            onSave: (next) => {
+              const pos = typeof getPos === 'function' ? getPos() : null;
+              if (pos === null || pos === undefined) return;
+              const trimmed = next.trim();
+              if (!trimmed) {
+                editor.chain().focus().deleteRange({ from: pos, to: pos + currentNode.nodeSize }).run();
+              } else {
+                editor.view.dispatch(
+                  editor.state.tr.setNodeMarkup(pos, undefined, { ...currentNode.attrs, latex: trimmed })
+                );
+                editor.commands.focus();
+              }
+            },
+            onCancel: () => editor.commands.focus(),
+          },
+          currentLatex
+        );
       });
 
       return {
         dom,
         update(updatedNode) {
           if (updatedNode.type.name !== 'mathInline') return false;
+          currentNode = updatedNode;
           currentLatex = String(updatedNode.attrs.latex || '');
           renderLatex(dom, currentLatex, false);
           return true;
+        },
+        destroy() {
+          mathPopoverCtrl.closeIfAnchor(dom);
         },
       };
     };
@@ -129,6 +336,7 @@ export const MathBlock = Node.create({
 
   addNodeView() {
     return ({ node, editor, getPos }) => {
+      let currentNode = node;
       const dom = document.createElement('div');
       dom.className = 'math-block';
       dom.contentEditable = 'false';
@@ -139,12 +347,26 @@ export const MathBlock = Node.create({
       dom.addEventListener('click', (e) => {
         e.preventDefault();
         e.stopPropagation();
-        const next = window.prompt('编辑块级 LaTeX 公式：', currentLatex);
-        if (next === null) return;
-        const pos = typeof getPos === 'function' ? getPos() : null;
-        if (pos === null) return;
-        editor.view.dispatch(
-          editor.state.tr.setNodeMarkup(pos, undefined, { ...node.attrs, latex: next.trim() })
+        mathPopoverCtrl.open(
+          {
+            anchor: dom,
+            displayMode: true,
+            onSave: (next) => {
+              const pos = typeof getPos === 'function' ? getPos() : null;
+              if (pos === null || pos === undefined) return;
+              const trimmed = next.trim();
+              if (!trimmed) {
+                editor.chain().focus().deleteRange({ from: pos, to: pos + currentNode.nodeSize }).run();
+              } else {
+                editor.view.dispatch(
+                  editor.state.tr.setNodeMarkup(pos, undefined, { ...currentNode.attrs, latex: trimmed })
+                );
+                editor.commands.focus();
+              }
+            },
+            onCancel: () => editor.commands.focus(),
+          },
+          currentLatex
         );
       });
 
@@ -152,9 +374,13 @@ export const MathBlock = Node.create({
         dom,
         update(updatedNode) {
           if (updatedNode.type.name !== 'mathBlock') return false;
+          currentNode = updatedNode;
           currentLatex = String(updatedNode.attrs.latex || '');
           renderLatex(dom, currentLatex, true);
           return true;
+        },
+        destroy() {
+          mathPopoverCtrl.closeIfAnchor(dom);
         },
       };
     };
@@ -235,11 +461,17 @@ export const Callout = Node.create({
   },
 });
 
-/** 增强代码块：轻量 lowlight 语法高亮 + 顶栏语言切换 + 永远复制干净纯代码的一键复制按钮 */
+/** 记录当前展开的代码语言下拉关闭回调，确保同一时刻最多展开一个菜单 */
+let activeCodeLangClose: (() => void) | null = null;
+
+/** 增强代码块：轻量 lowlight 语法高亮 + 可搜索语言弹窗 + 永远复制干净纯代码的一键复制按钮 */
 export const EnhancedCodeBlock = CodeBlockLowlight.extend({
   addNodeView() {
     return ({ node, editor, getPos }) => {
       let currentNode = node;
+      let menuOpen = false;
+      let filteredLangs: string[] = [];
+      let selIdx = 0;
 
       const dom = document.createElement('div');
       dom.className = 'code-block-wrap';
@@ -248,30 +480,191 @@ export const EnhancedCodeBlock = CodeBlockLowlight.extend({
       head.className = 'code-block-head';
       head.contentEditable = 'false';
 
-      const select = document.createElement('select');
-      select.className = 'code-lang-select';
-      select.setAttribute('aria-label', '代码语言');
-      const curLang = String(node.attrs.language || '');
-      const langs = CODE_LANGS.includes(curLang) ? CODE_LANGS : [curLang, ...CODE_LANGS];
-      for (const l of langs) {
-        const opt = document.createElement('option');
-        opt.value = l;
-        opt.textContent = l || 'plain text';
-        select.appendChild(opt);
-      }
-      select.value = curLang;
-      select.addEventListener('change', () => {
+      // 自绘可搜索代码语言弹出菜单（结构严格匹配 .code-lang-wrap -> .code-lang-btn + .code-lang-menu）
+      const langWrap = document.createElement('div');
+      langWrap.className = 'code-lang-wrap';
+
+      const langBtn = document.createElement('button');
+      langBtn.type = 'button';
+      langBtn.className = 'code-lang-btn';
+      langBtn.setAttribute('aria-haspopup', 'listbox');
+      langBtn.setAttribute('aria-expanded', 'false');
+      langBtn.setAttribute('aria-label', '选择代码语言');
+
+      const langLabel = document.createElement('span');
+      const langChevron = document.createElement('span');
+      langChevron.innerHTML = iconSvg('chevronDown', 12);
+      langBtn.append(langLabel, langChevron);
+
+      const syncLangBtnText = (lang: string) => {
+        langLabel.textContent = lang || 'plain text';
+      };
+      syncLangBtnText(String(node.attrs.language || ''));
+
+      const langMenu = document.createElement('div');
+      langMenu.className = 'code-lang-menu hidden';
+      langMenu.setAttribute('role', 'listbox');
+      langMenu.setAttribute('aria-label', '代码语言列表');
+
+      const searchInput = document.createElement('input');
+      searchInput.type = 'search';
+      searchInput.className = 'code-lang-search';
+      searchInput.placeholder = '搜索语言…';
+      searchInput.setAttribute('aria-label', '搜索代码语言');
+      searchInput.style.flexShrink = '0';
+      langMenu.appendChild(searchInput);
+
+      const getAllLangs = (): string[] => {
+        const cur = String(currentNode.attrs.language || '');
+        return cur && !CODE_LANGS.includes(cur) ? [cur, ...CODE_LANGS] : CODE_LANGS;
+      };
+
+      const updateOptionHighlight = () => {
+        const optEls = langMenu.querySelectorAll<HTMLButtonElement>('.code-lang-opt');
+        optEls.forEach((btn, idx) => {
+          btn.classList.toggle('sel', idx === selIdx);
+        });
+        optEls[selIdx]?.scrollIntoView({ block: 'nearest' });
+      };
+
+      const closeMenu = (restoreEditorFocus = false) => {
+        if (!menuOpen) return;
+        menuOpen = false;
+        langMenu.classList.add('hidden');
+        langBtn.setAttribute('aria-expanded', 'false');
+        document.removeEventListener('mousedown', onDocMouseDown);
+        if (activeCodeLangClose === closeCurrent) {
+          activeCodeLangClose = null;
+        }
+        if (restoreEditorFocus) {
+          editor.commands.focus();
+        }
+      };
+
+      const closeCurrent = () => closeMenu(false);
+
+      const applyLanguage = (lang: string) => {
         const pos = typeof getPos === 'function' ? getPos() : null;
-        if (pos === null) return;
+        closeMenu(true);
+        if (pos === null || pos === undefined) return;
         editor.view.dispatch(
-          editor.state.tr.setNodeMarkup(pos, undefined, { ...currentNode.attrs, language: select.value })
+          editor.state.tr.setNodeMarkup(pos, undefined, { ...currentNode.attrs, language: lang })
         );
+      };
+
+      const renderOptions = (query: string) => {
+        langMenu.querySelectorAll('.code-lang-opt').forEach((el) => el.remove());
+        const q = query.trim().toLowerCase();
+        const curLang = String(currentNode.attrs.language || '');
+        const base = getAllLangs();
+        filteredLangs = q
+          ? base.filter((l) => (l || 'plain text').toLowerCase().includes(q))
+          : base;
+
+        // 若用户输入了列表中没有的语言名称，允许直接按输入应用
+        if (q && !filteredLangs.includes(q)) {
+          filteredLangs = [...filteredLangs, q];
+        }
+
+        const activeIdx = filteredLangs.indexOf(curLang);
+        selIdx = activeIdx >= 0 ? activeIdx : 0;
+
+        filteredLangs.forEach((l, idx) => {
+          const opt = document.createElement('button');
+          opt.type = 'button';
+          opt.className = 'code-lang-opt';
+          if (l === curLang) opt.classList.add('active');
+          if (idx === selIdx) opt.classList.add('sel');
+          opt.style.flexShrink = '0';
+          opt.setAttribute('role', 'option');
+          opt.setAttribute('aria-selected', String(l === curLang));
+          opt.textContent = l || 'plain text';
+          opt.addEventListener('mousedown', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            applyLanguage(l);
+          });
+          langMenu.appendChild(opt);
+        });
+      };
+
+      const onDocMouseDown = (e: MouseEvent) => {
+        const target = e.target;
+        if (target instanceof globalThis.Node && langWrap.contains(target)) return;
+        closeMenu(false);
+      };
+
+      const openMenu = () => {
+        if (activeCodeLangClose && activeCodeLangClose !== closeCurrent) {
+          activeCodeLangClose();
+        }
+        menuOpen = true;
+        activeCodeLangClose = closeCurrent;
+        searchInput.value = '';
+        renderOptions('');
+        langMenu.classList.remove('hidden');
+        langBtn.setAttribute('aria-expanded', 'true');
+        document.addEventListener('mousedown', onDocMouseDown);
+        searchInput.focus();
+        langMenu.querySelector<HTMLElement>('.code-lang-opt.active')?.scrollIntoView({ block: 'nearest' });
+      };
+
+      langBtn.addEventListener('mousedown', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+      });
+      langBtn.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (menuOpen) closeMenu(false);
+        else openMenu();
       });
 
+      searchInput.addEventListener('input', () => {
+        renderOptions(searchInput.value);
+      });
+      searchInput.addEventListener('keydown', (e) => {
+        e.stopPropagation();
+        if (e.key === 'ArrowDown') {
+          e.preventDefault();
+          if (filteredLangs.length) {
+            selIdx = (selIdx + 1) % filteredLangs.length;
+            updateOptionHighlight();
+          }
+        } else if (e.key === 'ArrowUp') {
+          e.preventDefault();
+          if (filteredLangs.length) {
+            selIdx = (selIdx - 1 + filteredLangs.length) % filteredLangs.length;
+            updateOptionHighlight();
+          }
+        } else if (e.key === 'Enter') {
+          e.preventDefault();
+          if (filteredLangs.length) {
+            applyLanguage(filteredLangs[selIdx] ?? '');
+          }
+        } else if (e.key === 'Escape') {
+          e.preventDefault();
+          closeMenu(true);
+        }
+      });
+
+      langWrap.append(langBtn, langMenu);
+
+      // 复制按钮带 SVG 图标状态切换
       const copyBtn = document.createElement('button');
       copyBtn.type = 'button';
       copyBtn.className = 'code-copy-btn';
-      copyBtn.textContent = '复制';
+      const setCopyState = (state: 'idle' | 'ok' | 'err') => {
+        if (state === 'ok') {
+          copyBtn.innerHTML = `${iconSvg('check', 13)}<span>已复制</span>`;
+        } else if (state === 'err') {
+          copyBtn.innerHTML = `${iconSvg('close', 13)}<span>复制失败</span>`;
+        } else {
+          copyBtn.innerHTML = `${iconSvg('copy', 13)}<span>复制</span>`;
+        }
+      };
+      setCopyState('idle');
+
       let resetTimer: number | undefined;
       copyBtn.addEventListener('mousedown', (e) => e.preventDefault());
       copyBtn.addEventListener('click', async (e) => {
@@ -280,17 +673,15 @@ export const EnhancedCodeBlock = CodeBlockLowlight.extend({
         const codeText = currentNode.textContent.replace(/\n$/, '');
         try {
           await navigator.clipboard.writeText(codeText);
-          copyBtn.textContent = '已复制';
+          setCopyState('ok');
         } catch {
-          copyBtn.textContent = '复制失败';
+          setCopyState('err');
         }
         window.clearTimeout(resetTimer);
-        resetTimer = window.setTimeout(() => {
-          copyBtn.textContent = '复制';
-        }, 1600);
+        resetTimer = window.setTimeout(() => setCopyState('idle'), 1600);
       });
 
-      head.append(select, copyBtn);
+      head.append(langWrap, copyBtn);
 
       const pre = document.createElement('pre');
       const code = document.createElement('code');
@@ -300,23 +691,17 @@ export const EnhancedCodeBlock = CodeBlockLowlight.extend({
       return {
         dom,
         contentDOM: code,
+        stopEvent: (event) => !!(event.target as HTMLElement | null)?.closest('.code-block-head'),
+        ignoreMutation: (mutation) => head.contains(mutation.target),
         update(updatedNode) {
           if (updatedNode.type.name !== 'codeBlock') return false;
           currentNode = updatedNode;
-          const nextLang = String(updatedNode.attrs.language || '');
-          if (select.value !== nextLang) {
-            if (![...select.options].some((o) => o.value === nextLang)) {
-              const opt = document.createElement('option');
-              opt.value = nextLang;
-              opt.textContent = nextLang || 'plain text';
-              select.appendChild(opt);
-            }
-            select.value = nextLang;
-          }
+          syncLangBtnText(String(updatedNode.attrs.language || ''));
           return true;
         },
         destroy() {
           window.clearTimeout(resetTimer);
+          closeMenu(false);
         },
       };
     };

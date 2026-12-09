@@ -23,16 +23,16 @@
   <a href="#开发构建">开发构建</a>
 </p>
 
-![Blue Editor 10 秒实机演示：拖拽调宽、换肤与所见即所得排版](docs/screenshots/demo.gif)
+![Blue Editor 实机演示：无边框单层顶栏、调色盘换肤、排版浮层与所见即所得写作](docs/screenshots/demo.gif)
 
 ## 核心特性
 
 - **极致轻量，秒开**：约 3.5 MB 安装包，Rust + ProseMirror，完全离线、零遥测，不重复打包浏览器内核。
-- **现代所见即所得**：`/` 斜杠块、表格与选区浮条、`Ctrl+K` 命令面板、`F1` 速查；`Ctrl+滚轮` 字号与版心联动缩放。
-- **自由宽幅与全宽阅读**：侧栏（`180~520px`）支持拖拽调宽与双击复位；底部状态栏一键切换标准 / 宽幅 / 铺满全宽或滑动微调正文版心，正文两侧零遮挡、划选文字不误触。
-- **书刊级中文排版**：专注 / 打字机模式；一键中文排版且可 `Ctrl+Z` 整批撤回；莫兰迪细框提示块，北欧 / 宣墨 / 石墨 / 硬蓝四套皮肤。
+- **现代所见即所得**：`/` 斜杠块、表格与选区浮条、原位实时预览数学公式浮层、选区气泡内联插链、`Ctrl+K` 命令面板、`F1` 速查；`Ctrl+滚轮` 独立缩放字号（不破坏已选版心）。
+- **自由宽幅与全宽阅读**：侧栏（`180~520px`）支持拖拽调宽与双击复位，文件树支持右键原地新建 / 重命名 / 删除；底栏合并版心（标准 / 宽幅 / 铺满全宽与滑动微调）、字号及三档行距（紧凑 / 标准 / 宽松）调节浮层，正文两侧零遮挡、划选文字不误触。
+- **书刊级中文排版**：专注 / 打字机模式；一键中文排版且可 `Ctrl+Z` 整批撤回；莫兰迪细框提示块，**青瓷 / 笺纸 / 刊物 / 深靛 / 玄石 / 松烟六套皮肤**，支持底栏调色盘悬停实时预览、`Ctrl+Shift+D` 一键切换明暗、跟随系统深浅色自动切换，以及 Windows 无边框一体化单层顶栏（macOS 原生 Overlay 融合）。
 - **轻量设置中心与自定义 CSS 主题**：`Ctrl+,` 一键开关顶栏按钮、导入外部 `.css` 主题、实时编写内联 CSS，写坏了按 `Ctrl+Alt+Shift+0` 急救还原。
-- **一稿多发与金句卡片**：微信公众号（外链转脚注）/ 知乎 / 掘金一键复制；2× 高清、4 种风格的金句分享卡片。
+- **一稿多发与金句卡片**：微信公众号（外链转脚注）/ 知乎 / 掘金一键复制，支持公众号 / 知乎 **375px 手机屏宽实时预览**；2× 高清、**6 种风格**（与 6 套皮肤同步）的金句分享卡片。
 - **零依赖专业导出**：无需 Pandoc / Office，直出 Word `.docx`、单文件 HTML 与无页眉页脚静默 PDF。
 - **本地安全与版本时光机**：Rust 毫秒级全文搜索、自动草稿、最多 100 份历史快照红绿 Diff 恢复、应用内在线更新。
 
@@ -40,15 +40,15 @@
 
 <table>
   <tr>
-    <td colspan="2" align="center"><img src="docs/screenshots/hero-editor.png" alt="北欧浅色主界面"><br><sub>北欧浅色 · 所见即所得</sub></td>
+    <td colspan="2" align="center"><img src="docs/screenshots/hero-editor.png" alt="青瓷浅色 · 无边框单层顶栏与所见即所得"><br><sub>青瓷浅色 · 无边框单层顶栏与所见即所得</sub></td>
   </tr>
   <tr>
-    <td width="50%" align="center"><img src="docs/screenshots/dark-split.png" alt="石墨暗色与左右分屏"><br><sub>石墨暗色 · 左右实时对照</sub></td>
-    <td width="50%" align="center"><img src="docs/screenshots/publish-workbench.png" alt="一稿多发与导出工作台"><br><sub>一稿多发 · 免依赖导出</sub></td>
+    <td width="50%" align="center"><img src="docs/screenshots/dark-split.png" alt="深靛暗色 · 左右实时对照分屏"><br><sub>深靛暗色 · 左右实时对照分屏</sub></td>
+    <td width="50%" align="center"><img src="docs/screenshots/publish-workbench.png" alt="一稿多发 · 手机 375px 预览与导出"><br><sub>一稿多发 · 手机 375px 预览与导出</sub></td>
   </tr>
   <tr>
-    <td width="50%" align="center"><img src="docs/screenshots/quote-card.png" alt="2× 高清金句分享卡片"><br><sub>2× 高清 · 金句分享卡片</sub></td>
-    <td width="50%" align="center"><img src="docs/screenshots/help-guide.png" alt="F1 交互式功能速查"><br><sub><code>F1</code> · 交互式功能速查</sub></td>
+    <td width="50%" align="center"><img src="docs/screenshots/quote-card.png" alt="2× 高清 · 6 种风格金句分享卡片"><br><sub>2× 高清 · 6 种风格金句分享卡片</sub></td>
+    <td width="50%" align="center"><img src="docs/screenshots/help-guide.png" alt="F1 · 交互式功能速查"><br><sub><code>F1</code> · 交互式功能速查</sub></td>
   </tr>
 </table>
 
@@ -93,7 +93,8 @@ scoop install betterblueblue/blue-editor
 | `Ctrl+/` | 所见即所得 ↔ Markdown 源码 |
 | `Ctrl+\` | 左右分屏对照 |
 | `Ctrl+Shift+F` | 全文件夹毫秒级搜索 |
-| `Ctrl+滚轮` | 字号与版心联动缩放 |
+| `Ctrl+Shift+D` | 一键切换浅色 / 深色模式 |
+| `Ctrl+滚轮` | 独立放大 / 缩小正文字号（`Ctrl+0` 恢复默认） |
 | `Ctrl+N` / `Ctrl+W` | 新建 / 关闭标签页 |
 
 更多快捷键与「试一下」演示，软件内按 `F1` 随时查看。

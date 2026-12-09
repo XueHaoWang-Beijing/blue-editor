@@ -1,9 +1,11 @@
 // 桥接层：统一封装 Tauri 2 Rust 命令与系统对话框；纯浏览器调试时自动降级为本地演示存储
 
 import { invoke, convertFileSrc } from '@tauri-apps/api/core';
-import { listen } from '@tauri-apps/api/event';
+import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+import { getCurrentWindow } from '@tauri-apps/api/window';
 import { open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialog';
-import { openUrl } from '@tauri-apps/plugin-opener';
+import { openUrl, revealItemInDir } from '@tauri-apps/plugin-opener';
+import type { SkinId, ThemeMode } from '../styles/skins';
 
 export interface ReadFileResp {
   path: string;
@@ -52,7 +54,13 @@ export interface CustomThemeMeta {
 }
 
 export interface AppSettings {
-  skin?: 'nordic' | 'zen' | 'graphite' | 'swiss';
+  skin?: SkinId;
+  /** 明暗模式：浅色 / 深色 / 跟随系统（默认跟随当前皮肤） */
+  themeMode?: ThemeMode;
+  /** 首选浅色皮肤（默认 porcelain） */
+  lightSkin?: SkinId;
+  /** 首选深色皮肤（默认 midnight） */
+  darkSkin?: SkinId;
   sidebar?: boolean;
   focusMode?: boolean;
   typewriterMode?: boolean;
@@ -64,6 +72,8 @@ export interface AppSettings {
   showPublishButton?: boolean;
   /** 编辑区正文字号（px，默认 15.5，支持 Ctrl+滚轮调节） */
   editorFontSize?: number;
+  /** 正文默认行距（默认 1.82） */
+  editorLineHeight?: number;
   /** 左侧目录 / 大纲栏宽度（px，默认 248，范围 180 ~ 520） */
   sidebarWidth?: number;
   /** 正文版心宽度（px，默认 780，范围 560 ~ 1600） */
@@ -121,21 +131,30 @@ function localThemeMetas(): CustomThemeMeta[] {
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
-const THEME_TEMPLATE = `/* Blue Editor 自定义 CSS 主题示例 */
+const THEME_TEMPLATE = `/* Blue Editor 自定义 CSS 主题示例（适配新版变量并兼容旧变量）
+   若做暗色主题，请加上 color-scheme: dark; ，界面滚动条与表单会自动切到暗色。 */
 :root {
-  --ui-bg: #ffffff;
-  --ui-panel: #f7f8fa;
+  color-scheme: light;
+  --ui-bg: #fbfdff;
+  --ui-panel: #f1f5fb;
   --ui-card: #ffffff;
-  --ui-border: #e8ecf1;
-  --ui-text: #181d27;
-  --ui-text2: #535862;
+  --ui-float: rgba(255, 255, 255, 0.88);
+  --ui-border: rgba(25, 48, 94, 0.085);
+  --ui-border2: rgba(25, 48, 94, 0.16);
+  --ui-text: #131b2e;
+  --ui-text2: #4a5670;
   --ui-accent: #1f7a5c;
-  --ui-code-bg: #f6f8fb;
-  --font-body: "PingFang SC", "Microsoft YaHei", sans-serif;
+  --ui-accent-soft: rgba(31, 122, 92, 0.10);
+  --ui-code-bg: #f4f7fc;
+  --font-ui: "Inter", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --font-body: var(--font-ui);
+  --font-editor: var(--font-body);
+  --editor-line-height: 1.85;
+  --ui-radius: 8px;
 }
 
 .ProseMirror {
-  line-height: 1.85;
+  line-height: var(--editor-line-height, 1.85);
   letter-spacing: 0.01em;
 }
 `;
@@ -143,6 +162,12 @@ const THEME_TEMPLATE = `/* Blue Editor 自定义 CSS 主题示例 */
 /** 当前是否为 macOS（菜单快捷键、打印导出等交互需要区分平台） */
 export const isMac = (): boolean =>
   typeof navigator !== 'undefined' && /mac/i.test(navigator.platform || navigator.userAgent);
+
+/** 当前是否为 Windows（无边框窗口控制区与拖拽热区需要区分平台） */
+export const isWindows = (): boolean =>
+  typeof navigator !== 'undefined' &&
+  !isMac() &&
+  (/win/i.test(navigator.platform || '') || /windows/i.test(navigator.userAgent || ''));
 
 export function toAssetUrl(localPath: string): string {
   if (!isTauri()) return localPath;
@@ -407,6 +432,62 @@ export const bridge = {
     return invoke<string>('themes_open_dir');
   },
 
+  /** 在系统文件管理器中选中显示本地文件或文件夹 */
+  async revealItemInDir(path: string): Promise<void> {
+    if (!isTauri() || !path) return;
+    await revealItemInDir(path);
+  },
+
+  /** 最小化当前桌面窗口（纯浏览器环境安全跳过） */
+  async windowMinimize(): Promise<void> {
+    if (!isTauri()) return;
+    try {
+      await getCurrentWindow().minimize();
+    } catch {
+      // 忽略非窗口上下文异常
+    }
+  },
+
+  /** 切换当前桌面窗口最大化 / 还原（纯浏览器环境安全跳过） */
+  async windowToggleMaximize(): Promise<void> {
+    if (!isTauri()) return;
+    try {
+      await getCurrentWindow().toggleMaximize();
+    } catch {
+      // 忽略非窗口上下文异常
+    }
+  },
+
+  /** 查询当前桌面窗口是否处于最大化状态 */
+  async windowIsMaximized(): Promise<boolean> {
+    if (!isTauri()) return false;
+    try {
+      return await getCurrentWindow().isMaximized();
+    } catch {
+      return false;
+    }
+  },
+
+  /** 关闭当前桌面窗口（纯浏览器环境安全跳过） */
+  async windowClose(): Promise<void> {
+    if (!isTauri()) return;
+    try {
+      await getCurrentWindow().close();
+    } catch {
+      // 忽略非窗口上下文异常
+    }
+  },
+
+  /** 监听桌面窗口尺寸变化（用于同步最大化/还原按钮状态） */
+  async onWindowResized(cb: () => void): Promise<UnlistenFn> {
+    if (!isTauri()) return () => {};
+    try {
+      return await getCurrentWindow().onResized(() => cb());
+    } catch {
+      return () => {};
+    }
+  },
+
   async openExternal(url: string): Promise<void> {
     if (!/^(https?:|mailto:)/i.test(url)) return;
     if (isTauri()) {
@@ -437,7 +518,7 @@ export const bridge = {
 
   /** 当前应用版本（来自 Rust Cargo.toml） */
   async getAppVersion(): Promise<string> {
-    if (!isTauri()) return '1.0.9';
+    if (!isTauri()) return '1.1.0';
     return invoke<string>('get_app_version');
   },
 

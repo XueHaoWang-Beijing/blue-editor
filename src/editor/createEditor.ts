@@ -86,35 +86,55 @@ export function createBlueEditor(opts: EditorHostOptions) {
   let suppressChange = false;
   // 滚动归位令牌：任何主动滚动都会让它自增，使旧的延后归位立即失效
   let scrollSyncToken = 0;
+  let typewriterRafId = 0;
+
+  const getTopLevelBlockDom = (editor: Editor): HTMLElement | null => {
+    const { from } = editor.state.selection;
+    const $pos = editor.state.doc.resolve(from);
+    if ($pos.depth < 1) return null;
+    const domNode = editor.view.nodeDOM($pos.before(1));
+    return domNode instanceof HTMLElement ? domNode : null;
+  };
 
   const updateFocusBlock = (editor: Editor) => {
     const pm = editor.view.dom;
     pm.querySelectorAll('.is-active-block').forEach((el) => el.classList.remove('is-active-block'));
     if (!opts.isFocusMode()) return;
-    const { from } = editor.state.selection;
-    const $pos = editor.state.doc.resolve(from);
-    if ($pos.depth < 1) return;
-    const topPos = $pos.before(1);
-    const domNode = editor.view.nodeDOM(topPos);
-    if (domNode instanceof HTMLElement) {
-      domNode.classList.add('is-active-block');
-    }
+    getTopLevelBlockDom(editor)?.classList.add('is-active-block');
+  };
+
+  const updateTypewriterLine = (editor: Editor) => {
+    const pm = editor.view.dom;
+    pm.querySelectorAll('.is-typewriter-line').forEach((el) => el.classList.remove('is-typewriter-line'));
+    if (!opts.isTypewriter()) return;
+    getTopLevelBlockDom(editor)?.classList.add('is-typewriter-line');
   };
 
   const syncTypewriterScroll = (editor: Editor) => {
     if (suppressChange || !opts.isTypewriter()) return;
-    const { from } = editor.state.selection;
-    try {
-      const coords = editor.view.coordsAtPos(from);
-      const box = opts.scrollContainer.getBoundingClientRect();
-      const targetY = box.top + box.height * 0.45;
-      const delta = coords.top - targetY;
-      if (Math.abs(delta) > 24) {
-        opts.scrollContainer.scrollBy({ top: delta, behavior: 'smooth' });
+    if (typewriterRafId) cancelAnimationFrame(typewriterRafId);
+    const token = scrollSyncToken;
+    typewriterRafId = requestAnimationFrame(() => {
+      typewriterRafId = 0;
+      if (token !== scrollSyncToken || suppressChange || !opts.isTypewriter()) return;
+      const { from } = editor.state.selection;
+      try {
+        const coords = editor.view.coordsAtPos(from);
+        const box = opts.scrollContainer.getBoundingClientRect();
+        // 顶部留白已扩至 38vh，按行中心对齐容器约 43% 视口高度，首段自然落于舒适甜点位
+        const caretCenterY = (coords.top + coords.bottom) / 2;
+        const targetY = box.top + box.height * 0.43;
+        const delta = caretCenterY - targetY;
+        const maxScroll = Math.max(0, opts.scrollContainer.scrollHeight - opts.scrollContainer.clientHeight);
+        const currentTop = opts.scrollContainer.scrollTop;
+        const desiredTop = Math.max(0, Math.min(maxScroll, currentTop + delta));
+        if (Math.abs(desiredTop - currentTop) > 10) {
+          opts.scrollContainer.scrollTo({ top: desiredTop, behavior: 'smooth' });
+        }
+      } catch {
+        // 忽略离屏坐标异常
       }
-    } catch {
-      // 忽略离屏坐标异常
-    }
+    });
   };
 
   const handleImageFiles = async (editor: Editor, files: File[]) => {
@@ -220,25 +240,33 @@ export function createBlueEditor(opts: EditorHostOptions) {
       },
     },
     onUpdate({ editor: ed }) {
-      slashCtrl?.update();
-      tableCtrl?.update();
-      bubbleCtrl?.update();
+      if (!suppressChange) {
+        slashCtrl?.update();
+        tableCtrl?.update();
+        bubbleCtrl?.update();
+        opts.onChange();
+      }
       updateFocusBlock(ed);
+      updateTypewriterLine(ed);
       syncTypewriterScroll(ed);
-      if (!suppressChange) opts.onChange();
     },
     onSelectionUpdate({ editor: ed }) {
-      slashCtrl?.update();
-      tableCtrl?.update();
-      bubbleCtrl?.update();
+      if (!suppressChange) {
+        slashCtrl?.update();
+        tableCtrl?.update();
+        bubbleCtrl?.update();
+      }
       updateFocusBlock(ed);
+      updateTypewriterLine(ed);
       syncTypewriterScroll(ed);
       opts.onSelectionChange();
     },
     onBlur() {
       setTimeout(() => {
         slashCtrl?.close();
-        bubbleCtrl?.hide();
+        if (!opts.bubbleBarEl.contains(document.activeElement)) {
+          bubbleCtrl?.hide();
+        }
       }, 160);
     },
   });
@@ -263,17 +291,21 @@ export function createBlueEditor(opts: EditorHostOptions) {
     onCard: opts.onOpenCard,
   });
 
-  opts.scrollContainer.addEventListener('scroll', () => {
+  const onScrollContainerScroll = () => {
     tableCtrl.update();
     bubbleCtrl.hide();
     slashCtrl.close();
-  });
-  opts.scrollContainer.addEventListener('wheel', () => {
+  };
+  const onScrollContainerWheel = () => {
     scrollSyncToken += 1;
-  }, { passive: true });
-  opts.scrollContainer.addEventListener('mousedown', () => {
+  };
+  const onScrollContainerMouseDown = () => {
     scrollSyncToken += 1;
-  });
+  };
+
+  opts.scrollContainer.addEventListener('scroll', onScrollContainerScroll);
+  opts.scrollContainer.addEventListener('wheel', onScrollContainerWheel, { passive: true });
+  opts.scrollContainer.addEventListener('mousedown', onScrollContainerMouseDown);
 
   return {
     editor,
@@ -294,10 +326,14 @@ export function createBlueEditor(opts: EditorHostOptions) {
       } finally {
         suppressChange = false;
       }
+      bubbleCtrl.hide();
+      tableCtrl.hide();
+      slashCtrl.close();
       const safeTop = Math.max(0, targetScrollTop);
       opts.scrollContainer.scrollTop = safeTop;
       const token = ++scrollSyncToken;
       updateFocusBlock(editor);
+      updateTypewriterLine(editor);
       // 等字体/表格/代码块布局完成后再校正一次，期间用户一旦滚动即放弃
       requestAnimationFrame(() => {
         if (token === scrollSyncToken) opts.scrollContainer.scrollTop = safeTop;
@@ -335,6 +371,17 @@ export function createBlueEditor(opts: EditorHostOptions) {
     },
     refreshFocusBlock(): void {
       updateFocusBlock(editor);
+      updateTypewriterLine(editor);
+    },
+    destroy(): void {
+      if (typewriterRafId) cancelAnimationFrame(typewriterRafId);
+      opts.scrollContainer.removeEventListener('scroll', onScrollContainerScroll);
+      opts.scrollContainer.removeEventListener('wheel', onScrollContainerWheel);
+      opts.scrollContainer.removeEventListener('mousedown', onScrollContainerMouseDown);
+      slashCtrl.close();
+      tableCtrl.destroy();
+      bubbleCtrl.destroy();
+      editor.destroy();
     },
   };
 }
