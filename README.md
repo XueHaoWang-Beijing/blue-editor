@@ -109,7 +109,7 @@ scoop install betterblueblue/blue-editor
 <details>
 <summary><b>本地开发、构建与云端 CI</b></summary>
 
-环境要求：Node.js 20+、Rust 工具链、Windows 10/11（自带 WebView2）或 macOS 11+。`src-tauri/rust-toolchain.toml` 使用通用 `stable` 通道以兼容多平台 CI。
+环境要求：Node.js 22+、Rust 工具链、Windows 10/11（自带 WebView2）或 macOS 11+。`src-tauri/rust-toolchain.toml` 使用通用 `stable` 通道以兼容多平台 CI。
 
 ```powershell
 npm install

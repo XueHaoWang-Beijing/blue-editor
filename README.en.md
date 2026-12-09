@@ -109,7 +109,7 @@ Press `F1` in the app for the full shortcut list and interactive demos.
 <details>
 <summary><b>Local development, builds, and cloud CI</b></summary>
 
-Requirements: Node.js 20+, a Rust toolchain, Windows 10/11 (WebView2 included), or macOS 11+. `src-tauri/rust-toolchain.toml` uses the generic `stable` channel for cross-platform CI compatibility.
+Requirements: Node.js 22+, a Rust toolchain, Windows 10/11 (WebView2 included), or macOS 11+. `src-tauri/rust-toolchain.toml` uses the generic `stable` channel for cross-platform CI compatibility.
 
 ```powershell
 npm install
