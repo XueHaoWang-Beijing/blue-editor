@@ -6,7 +6,7 @@
 
 <p align="center">
   A lightweight, fast, fully local WYSIWYG Markdown writing and publishing workspace<br>
-  Tauri 2 + Rust + ProseMirror · ~3.5 MB installer · Windows &amp; macOS
+  Tauri 2 + Rust + ProseMirror · <3 MB installer · Windows &amp; macOS
 </p>
 
 <p align="center">
@@ -33,7 +33,7 @@
 
 ## Features
 
-- **Lightweight and instant**: a ~3.5 MB installer built with Rust and ProseMirror. **100% local and offline-first**, with **zero telemetry** and no bundled browser engine.
+- **Lightweight and instant**: an installer under 3 MB built with Rust and ProseMirror. **100% local and offline-first**, with **zero telemetry** and no bundled browser engine.
 - **Modern WYSIWYG editing**: `/` slash blocks, tables and a selection toolbar, in-place math popovers with live preview, a selection bubble for inline links, a `Ctrl+K` command palette, and `F1` quick reference. `Ctrl+scroll` zooms text independently without changing the chosen page width.
 - **Flexible widths and full-width reading**: drag the sidebar between `180–520px` or double-click to reset. Right-click the file tree to create, rename, or delete files in place. The bottom bar gathers page width (Standard / Wide / Full with fine-tuning slider), font size, and three line-spacing presets (Compact / Standard / Relaxed) in one popover, keeping text edges clear and selection free from accidental UI triggers.
 - **Book-quality Chinese typography**: focus and typewriter modes, one-click Chinese typography fixes with batch `Ctrl+Z` undo, and Morandi-style thin-border callouts. Six built-in themes—Celadon (青瓷) / Notepaper (笺纸) / Journal (刊物) / Deep Indigo (深靛) / Dark Stone (玄石) / Pine Soot (松烟)—support hover previews from the bottom palette, `Ctrl+Shift+D` light/dark switching, and automatic system-theme following. Windows gets a frameless, single-layer integrated titlebar; macOS uses native overlay integration.
@@ -129,7 +129,7 @@ See [RELEASE_UPDATER.md](RELEASE_UPDATER.md) for release signing and updater con
 <details>
 <summary><b>v1.0 vs v0.5.6: architecture upgrade and performance comparison</b></summary>
 
-Migrated from `Electron + Vditor` to `Tauri 2 + ProseMirror`: the installer shrank from about 111 MB to about 3.5 MB, a 175 KB document now loads in 283–435 ms instead of about 5000 ms, and per-key latency is about 4 ms.
+Migrated from `Electron + Vditor` to `Tauri 2 + ProseMirror`: the installer shrank from about 111 MB to under 3 MB, a 175 KB document now loads in 283–435 ms instead of about 5000 ms, and per-key latency is about 4 ms.
 
 ![Performance and size comparison](docs/benchmark-compare.svg)
 

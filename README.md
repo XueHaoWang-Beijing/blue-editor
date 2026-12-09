@@ -6,7 +6,7 @@
 
 <p align="center">
   极轻、极快、完全本地的所见即所得 Markdown 写作与发布台<br>
-  Tauri 2 + ProseMirror · 安装包约 3.5 MB · Windows & macOS
+  Tauri 2 + ProseMirror · 安装包不到 3 MB · Windows & macOS
 </p>
 
 <p align="center">
@@ -33,7 +33,7 @@
 
 ## 核心特性
 
-- **极致轻量，秒开**：约 3.5 MB 安装包，Rust + ProseMirror，完全离线、零遥测，不重复打包浏览器内核。
+- **极致轻量，秒开**：不到 3 MB 安装包，Rust + ProseMirror，完全离线、零遥测，不重复打包浏览器内核。
 - **现代所见即所得**：`/` 斜杠块、表格与选区浮条、原位实时预览数学公式浮层、选区气泡内联插链、`Ctrl+K` 命令面板、`F1` 速查；`Ctrl+滚轮` 独立缩放字号（不破坏已选版心）。
 - **自由宽幅与全宽阅读**：侧栏（`180~520px`）支持拖拽调宽与双击复位，文件树支持右键原地新建 / 重命名 / 删除；底栏合并版心（标准 / 宽幅 / 铺满全宽与滑动微调）、字号及三档行距（紧凑 / 标准 / 宽松）调节浮层，正文两侧零遮挡、划选文字不误触。
 - **书刊级中文排版**：专注 / 打字机模式；一键中文排版且可 `Ctrl+Z` 整批撤回；莫兰迪细框提示块，**青瓷 / 笺纸 / 刊物 / 深靛 / 玄石 / 松烟六套皮肤**，支持底栏调色盘悬停实时预览、`Ctrl+Shift+D` 一键切换明暗、跟随系统深浅色自动切换，以及 Windows 无边框一体化单层顶栏（macOS 原生 Overlay 融合）。
@@ -129,7 +129,7 @@ npm run tauri:release       # 签名发布构建
 <details>
 <summary><b>v1.0 vs v0.5.6：架构升级与性能对比</b></summary>
 
-从 `Electron + Vditor` 迁移到 `Tauri 2 + ProseMirror`：安装包由约 111 MB 降至约 3.5 MB；175 KB 文档载入从约 5000 ms 降至 283–435 ms，单键延迟约 4 ms。
+从 `Electron + Vditor` 迁移到 `Tauri 2 + ProseMirror`：安装包由约 111 MB 降至不到 3 MB；175 KB 文档载入从约 5000 ms 降至 283–435 ms，单键延迟约 4 ms。
 
 ![性能与体积对比](docs/benchmark-compare.svg)
 
