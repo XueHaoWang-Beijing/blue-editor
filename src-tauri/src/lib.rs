@@ -1,6 +1,5 @@
 // Blue Editor 后端入口：模块声明、状态注册、应用启动与命令表
 
-mod ai;
 mod common;
 mod fs_ops;
 mod print_pdf;
@@ -129,7 +128,6 @@ pub fn run() {
             settings_themes::themes_import,
             settings_themes::themes_create_template,
             settings_themes::themes_open_dir,
-            ai::ai_complete,
             print_pdf::export_pdf,
             updater::get_app_version,
             updater::check_github_release,

@@ -45,7 +45,6 @@ export interface EditorHostOptions {
   isFocusMode: () => boolean;
   onChange: () => void;
   onSelectionChange: () => void;
-  onOpenAi: (text: string) => void;
   onOpenCard: (text: string) => void;
   onOpenLink: (href: string) => void;
   onToast: (msg: string) => void;
@@ -287,7 +286,6 @@ export function createBlueEditor(opts: EditorHostOptions) {
   slashCtrl = new SlashMenuController(opts.slashMenuEl, editor);
   tableCtrl = new TableToolbarController(opts.tableBarEl, editor);
   bubbleCtrl = new BubbleToolbarController(opts.bubbleBarEl, editor, {
-    onAi: opts.onOpenAi,
     onCard: opts.onOpenCard,
   });
 

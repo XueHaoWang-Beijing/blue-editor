@@ -1,7 +1,7 @@
 {
   "name": "blue-editor",
-  "version": "1.2.0",
-  "description": "Blue Editor v1.0 — 极轻极快的中文所见即所得 Markdown 写作与发布台（Tauri 2 + ProseMirror）",
+  "version": "1.2.1",
+  "description": "Blue Editor — 极轻极快的中文所见即所得 Markdown 写作与发布台（Tauri 2 + ProseMirror）",
   "private": true,
   "type": "module",
   "scripts": {

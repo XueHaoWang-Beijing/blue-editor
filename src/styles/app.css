@@ -3269,27 +3269,6 @@ div:has(> [data-pub-width]) {
   color: var(--ui-text2);
 }
 
-.ai-view {
-  padding: 14px 16px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  min-height: 0;
-  overflow-y: auto;
-}
-
-.ai-actions-row {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-}
-
-.ai-actions-row select {
-  flex: 1;
-  height: 30px;
-  padding: 0 8px;
-}
-
 .field {
   display: flex;
   flex-direction: column;

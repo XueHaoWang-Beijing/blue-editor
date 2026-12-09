@@ -226,29 +226,34 @@ pub fn save_asset(doc_path: String, file_name: String, bytes: Vec<u8>) -> Result
 }
 
 #[tauri::command]
-pub fn read_image_base64(path: String) -> Result<ImageBase64Resp, String> {
+pub async fn read_image_base64(path: String) -> Result<ImageBase64Resp, String> {
     let p = PathBuf::from(&path);
     if !has_ext(&p, IMG_EXTS) {
         return Err("仅允许读取图片文件".to_string());
     }
-    let buf = fs::read(&p).map_err(|e| format!("读取图片失败: {e}"))?;
-    let ext = p
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or("png")
-        .to_lowercase();
-    let mime = match ext.as_str() {
-        "jpg" | "jpeg" => "image/jpeg",
-        "gif" => "image/gif",
-        "webp" => "image/webp",
-        "svg" => "image/svg+xml",
-        "bmp" => "image/bmp",
-        "ico" => "image/x-icon",
-        "avif" => "image/avif",
-        _ => "image/png",
-    };
-    Ok(ImageBase64Resp {
-        mime: mime.to_string(),
-        base64: base64::engine::general_purpose::STANDARD.encode(buf),
+    // 大图读取与编码放到阻塞线程，避免卡住界面
+    tauri::async_runtime::spawn_blocking(move || -> Result<ImageBase64Resp, String> {
+        let buf = fs::read(&p).map_err(|e| format!("读取图片失败: {e}"))?;
+        let ext = p
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("png")
+            .to_lowercase();
+        let mime = match ext.as_str() {
+            "jpg" | "jpeg" => "image/jpeg",
+            "gif" => "image/gif",
+            "webp" => "image/webp",
+            "svg" => "image/svg+xml",
+            "bmp" => "image/bmp",
+            "ico" => "image/x-icon",
+            "avif" => "image/avif",
+            _ => "image/png",
+        };
+        Ok(ImageBase64Resp {
+            mime: mime.to_string(),
+            base64: base64::engine::general_purpose::STANDARD.encode(buf),
+        })
     })
+    .await
+    .map_err(|e| format!("读取图片任务异常: {e}"))?
 }

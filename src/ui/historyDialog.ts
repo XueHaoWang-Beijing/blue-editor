@@ -2,6 +2,7 @@
 
 import DiffMatchPatch from 'diff-match-patch';
 import { bridge } from '../services/bridge';
+import { $ } from './dom';
 
 export interface HistoryConfirmOptions {
   title: string;
@@ -20,9 +21,6 @@ export interface HistoryDialogDeps {
   showToast: (msg: string) => void;
   showConfirmDialog: (opts: HistoryConfirmOptions) => Promise<'primary' | 'secondary' | 'cancel'>;
 }
-
-const $ = <T extends HTMLElement = HTMLElement>(id: string): T =>
-  document.getElementById(id) as T;
 
 let deps: HistoryDialogDeps | null = null;
 let selectedTs: number | null = null;
@@ -67,7 +65,10 @@ async function selectHistorySnap(docPath: string, ts: number, itemEl: HTMLElemen
     const snapText = await bridge.historyRead(docPath, ts);
     renderDiffHtml($('hist-diff'), snapText, d().getMarkdown());
   } catch (err) {
-    $('hist-diff').innerHTML = `<div class="empty-tip">读取快照失败: ${err}</div>`;
+    const tip = document.createElement('div');
+    tip.className = 'empty-tip';
+    tip.textContent = `读取快照失败: ${err}`;
+    $('hist-diff').replaceChildren(tip);
   }
 }
 

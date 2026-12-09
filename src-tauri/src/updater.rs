@@ -226,44 +226,49 @@ pub fn pick_release_asset(
 
 /// 通过 Rust 原生 ureq 检查 GitHub Releases 最新版本并按当前平台挑选安装包
 #[tauri::command]
-pub fn check_github_release(app: tauri::AppHandle) -> Result<GithubReleaseInfo, String> {
+pub async fn check_github_release(app: tauri::AppHandle) -> Result<GithubReleaseInfo, String> {
     let current = app.package_info().version.to_string();
-    let url = "https://api.github.com/repos/betterblueblue/blue-editor/releases/latest";
-    let agent = format!("Blue-Editor/{current}");
+    // 网络请求放到阻塞线程，避免检查更新时卡住 UI
+    tauri::async_runtime::spawn_blocking(move || {
+        let url = "https://api.github.com/repos/betterblueblue/blue-editor/releases/latest";
+        let agent = format!("Blue-Editor/{current}");
 
-    let resp = ureq::get(url)
-        .timeout(Duration::from_secs(10))
-        .set("User-Agent", &agent)
-        .set("Accept", "application/vnd.github+json")
-        .call()
-        .map_err(|e| format!("无法连接 GitHub Releases: {e}"))?;
-    let data: serde_json::Value = resp
-        .into_json()
-        .map_err(|e| format!("解析 GitHub 返回失败: {e}"))?;
+        let resp = ureq::get(url)
+            .timeout(Duration::from_secs(10))
+            .set("User-Agent", &agent)
+            .set("Accept", "application/vnd.github+json")
+            .call()
+            .map_err(|e| format!("无法连接 GitHub Releases: {e}"))?;
+        let data: serde_json::Value = resp
+            .into_json()
+            .map_err(|e| format!("解析 GitHub 返回失败: {e}"))?;
 
-    let tag = data["tag_name"].as_str().unwrap_or("");
-    let latest = if tag.is_empty() {
-        data["name"].as_str().unwrap_or("").to_string()
-    } else {
-        tag.to_string()
-    };
-    let has_update = compare_versions(&latest, &current) == Ordering::Greater;
+        let tag = data["tag_name"].as_str().unwrap_or("");
+        let latest = if tag.is_empty() {
+            data["name"].as_str().unwrap_or("").to_string()
+        } else {
+            tag.to_string()
+        };
+        let has_update = compare_versions(&latest, &current) == Ordering::Greater;
 
-    let assets = data["assets"].as_array().cloned().unwrap_or_default();
-    let preferred = pick_release_asset(&assets, std::env::consts::OS, std::env::consts::ARCH);
+        let assets = data["assets"].as_array().cloned().unwrap_or_default();
+        let preferred = pick_release_asset(&assets, std::env::consts::OS, std::env::consts::ARCH);
 
-    Ok(GithubReleaseInfo {
-        current_version: current,
-        latest_version: latest,
-        has_update,
-        release_name: data["name"].as_str().unwrap_or("").to_string(),
-        release_notes: data["body"].as_str().unwrap_or("").to_string(),
-        published_at: data["published_at"].as_str().unwrap_or("").to_string(),
-        html_url: data["html_url"].as_str().unwrap_or("https://github.com/betterblueblue/blue-editor/releases").to_string(),
-        download_url: preferred.as_ref().map(|(_, u, _)| u.clone()),
-        asset_name: preferred.as_ref().map(|(n, _, _)| n.clone()),
-        asset_size: preferred.as_ref().map(|(_, _, s)| *s),
+        Ok(GithubReleaseInfo {
+            current_version: current,
+            latest_version: latest,
+            has_update,
+            release_name: data["name"].as_str().unwrap_or("").to_string(),
+            release_notes: data["body"].as_str().unwrap_or("").to_string(),
+            published_at: data["published_at"].as_str().unwrap_or("").to_string(),
+            html_url: data["html_url"].as_str().unwrap_or("https://github.com/betterblueblue/blue-editor/releases").to_string(),
+            download_url: preferred.as_ref().map(|(_, u, _)| u.clone()),
+            asset_name: preferred.as_ref().map(|(n, _, _)| n.clone()),
+            asset_size: preferred.as_ref().map(|(_, _, s)| *s),
+        })
     })
+    .await
+    .map_err(|e| format!("检查更新任务异常: {e}"))?
 }
 
 /// 流式下载安装包并实时上报进度，完成后尝试拉起安装程序；拉起失败仍返回路径供用户手动双击

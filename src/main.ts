@@ -1,4 +1,4 @@
-// Blue Editor v1.0 主控入口：多标签页、分屏、工作区全搜、命令面板、一稿多发、时光机与 AI 副驾
+// Blue Editor 主控入口：标签页、文件读写、排版与各 UI 模块总装
 
 import 'katex/dist/katex.min.css';
 import './styles/themes.css';
@@ -11,303 +11,99 @@ import {
   isTauri,
   isWindows,
   type AppSettings,
-  type CustomThemeMeta,
-  type DirEntryItem,
-  type ExternalFileChangeEvent,
 } from './services/bridge';
-import {
-  DEFAULT_DARK_SKIN,
-  DEFAULT_LIGHT_SKIN,
-  SKINS,
-  getSkinMeta,
-  migrateSkinId,
-  type SkinId,
-  type ThemeMode,
-} from './styles/skins';
-import { iconSvg } from './utils/icons';
 import { editorJsonToMarkdown, markdownToCleanHtml } from './services/markdown';
+import { applyCnTypographyToEditor, countDocumentWords } from './services/typography';
+import { iconSvg } from './utils/icons';
+import { showConfirmDialog, showInputDialog } from './ui/dialogs';
+import { $ } from './ui/dom';
 import {
-  initPublishDialog,
-  openPublishDialog,
-  handleExportDocx,
-  handleExportHtml,
-  handleExportPdf,
-  bindPublishDialogEvents,
-} from './ui/publishDialog';
+  bindExternalChangeBanner,
+  handleExternalFileChange,
+  initExternalSync,
+  refreshExternalBanner,
+  releaseWatch,
+  retainWatch,
+  type ExternalSyncDeps,
+} from './ui/externalSync';
 import {
-  initHistoryDialog,
-  openHistoryDialog,
-  renderDiffHtml,
-  bindHistoryDialogEvents,
-} from './ui/historyDialog';
+  bindFileTreeEvents,
+  deleteTreeItem,
+  getSelectedTree,
+  hasWorkspaceDir,
+  highlightCurrentInTree,
+  initFileTree,
+  refreshFileTree,
+  setWorkspaceDir,
+  startInlineTreeRename,
+  type FileTreeDeps,
+} from './ui/fileTree';
 import {
-  initUpdateDialog,
-  openUpdateDialog,
-  checkUpdatesSilently,
-  fmtVer,
-  bindUpdateDialogEvents,
-} from './ui/updateDialog';
+  bindFindAndCmdEvents,
+  initFindAndCmd,
+  jumpFind,
+  openCmdPalette,
+  openFindBar,
+  rebuildFindHits,
+  type FindCmdDeps,
+} from './ui/findAndCmd';
 import {
+  bindHelpDialogEvents,
   initHelpDialog,
   openHelpDialog,
-  bindHelpDialogEvents,
 } from './ui/helpDialog';
-import { applyCnTypographyToEditor, countDocumentWords } from './services/typography';
-
-interface DocTab {
-  id: string;
-  title: string;
-  path: string | null;
-  content: string;
-  dirty: boolean;
-  eol: 'LF' | 'CRLF';
-  scrollTop?: number;
-  /** 外部文件已变更但本地有未保存改动时的冲突状态 */
-  externalChange?: 'modified' | 'removed' | null;
-}
-
-const WELCOME_MD = `# 欢迎使用 Blue Editor v1.0
-
-极轻、极快、完全本地的**所见即所得**中文 Markdown 写作与发布台。
-
-> [!TIP]
-> 直接在任意空行输入 \`/\` 唤出斜杠块菜单；按 \`Ctrl+K\` 打开万能命令面板；选中一段文字即可一键生成「金句卡片」。
-
-## 为什么你会离不开它
-
-- **真·所见即所得内核**：大文档毫秒级打开，打字跟手零卡顿
-- **专业多格式剪贴板**：代码块一键复制纯代码，选区复制绝不乱套反引号
-- **一稿多发直出**：公众号 / 知乎 / 掘金一键复制、小红书金句卡片、免依赖直出 Word 与无页眉页脚 PDF
-- **中文隐形管家**：\`Ctrl+Shift+T\` 一键修正中英文空格与标点，且原生支持 \`Ctrl+Z\` 撤回
-
-## 今日写作清单（点击方框勾选）
-
-- [ ] 试试在下方空行敲 \`/\` 唤出斜杠块菜单
-- [ ] 按 \`Ctrl+K\` 打开万能命令面板一键切皮肤
-- [x] 安装包瘦身至几 MB，启动眨眼秒开
-
-## 代码块体验（右上角一键纯代码复制）
-
-\`\`\`typescript
-const greet = (name: string) => \`Hello, \${name}!\`;
-console.log(greet('Blue Editor v1.0'));
-\`\`\`
-
-## 所见即所得表格（点击表格任意单元格浮出操作条）
-
-| 能力 | 老版本 (Electron + Vditor) | 新架构 (v1.0) |
-| --- | --- | --- |
-| 安装包体积 | 111 MB | ~3 MB |
-| 大文档打开 | ~5000 ms | 几十毫秒 |
-| 中文排版撤销 | 需菜单还原 | 原生 Ctrl+Z |
-
-## 数学公式（点击公式原地编辑）
-
-质能方程：$E = mc^2$
-
-$$
-\\int_{-\\infty}^{+\\infty} e^{-x^2} dx = \\sqrt{\\pi}
-$$
-`;
-
-const $ = <T extends HTMLElement = HTMLElement>(id: string): T =>
-  document.getElementById(id) as T;
-
-const basename = (p: string | null): string =>
-  p ? p.replace(/\\/g, '/').split('/').pop() || '未命名.md' : '未命名.md';
-
-const dirname = (p: string): string => p.replace(/[\\/][^\\/]+$/, '');
+import {
+  bindHistoryDialogEvents,
+  initHistoryDialog,
+  openHistoryDialog,
+} from './ui/historyDialog';
+import {
+  bindPublishDialogEvents,
+  initPublishDialog,
+  openPublishDialog,
+} from './ui/publishDialog';
+import {
+  bindSettingsDialogEvents,
+  initSettingsDialog,
+  openSettingsDialog,
+  setCachedAppVersion,
+  type SettingsDialogDeps,
+} from './ui/settingsDialog';
+import {
+  applyShowPublishButton,
+  applySkin,
+  bindCustomCssControls,
+  bindSkinControls,
+  bootstrapAppearance,
+  initSkinEngine,
+  resetCustomAppearance,
+  sampleWindowChrome,
+  setThemeMode,
+  toggleLightDarkSkin,
+  type SkinEngineDeps,
+} from './ui/skinEngine';
+import {
+  bindUpdateDialogEvents,
+  checkUpdatesSilently,
+  fmtVer,
+  initUpdateDialog,
+  openUpdateDialog,
+} from './ui/updateDialog';
+import { basename, dirname, normPath } from './ui/paths';
+import type { DocTab } from './ui/types';
+import { WELCOME_MD } from './ui/welcome';
 
 // ---------- 全局状态 ----------
 let settings: AppSettings = {};
 let tabs: DocTab[] = [];
 let activeTabId = '';
-// 已监听的外部文件路径 → 引用计数，保证多个标签共用同一路径时只注册一次
-const watchRefs = new Map<string, { path: string; count: number }>();
 let sourceMode = false;
 let splitOpen = false;
 let focusMode = false;
 let typewriterMode = false;
-let workspaceDir: string | null = null;
-const expandedDirs = new Set<string>();
-const dirCache = new Map<string, { dirs: DirEntryItem[]; files: DirEntryItem[] }>();
-let workspaceFilesFlat: DirEntryItem[] = [];
-let draftTimer: number | undefined;
+// 草稿防抖按标签独立计时，快速切标签不会互相顶掉未落盘的草稿
+const draftTimers = new Map<string, number>();
 let toastTimer: number | undefined;
-
-// 查找状态
-let findHits: Array<{ from: number; to: number }> = [];
-let findIdx = -1;
-
-// AI 副驾状态
-let aiSelectionRange: { from: number; to: number } | null = null;
-let aiOriginalText = '';
-let aiResultText = '';
-
-// 自定义 CSS 主题与皮肤模式状态
-let customThemes: CustomThemeMeta[] = [];
-let customCssTimer: number | null = null;
-let currentAppVersion = '';
-let currentThemeMode: ThemeMode = 'light';
-let currentLightSkin: SkinId = DEFAULT_LIGHT_SKIN;
-let currentDarkSkin: SkinId = DEFAULT_DARK_SKIN;
-const customThemeCssCache = new Map<string, string>();
-const systemDarkMq = window.matchMedia('(prefers-color-scheme: dark)');
-
-// 文件树选中与右键菜单状态
-let selectedTreePath: string | null = null;
-let selectedTreeKind: 'file' | 'dir' | null = null;
-let treeMenuTargetDir = '';
-let treeMenuItemPath: string | null = null;
-let treeMenuItemKind: 'file' | 'dir' | null = null;
-
-// 专注模式打字退隐状态
-let typingFadeTimer: number | null = null;
-let lastTypingPointer: { x: number; y: number } | null = null;
-
-// ---------- 自定义 CSS 语法校验 ----------
-type CssCheckLevel = 'ok' | 'warn' | 'error';
-interface CssCheck {
-  level: CssCheckLevel;
-  message: string;
-}
-
-const DEFAULT_CSS_STATUS = '输入后防抖 220ms 实时生效并保存；写坏了可按 Ctrl+Alt+Shift+0 一键重置';
-const DEFAULT_THEME_HINT = '主题叠加在当前基础皮肤之上，可随时切回内置皮肤。';
-const SAMPLE_CUSTOM_CSS = `/* 示例：主色、背景与正文行高，可随手改数值 */
-:root {
-  --ui-accent: #1f7a5c;
-  --ui-bg: #fbfcfd;
-}
-.ProseMirror {
-  line-height: 1.9;
-}
-`;
-const CSS_SNIPPETS: Record<string, string> = {
-  accent: `/* 自定义强调色 */
-:root {
-  --ui-accent: #1f7a5c;
-  --ui-accent-soft: rgba(31, 122, 92, 0.12);
-}`,
-  'line-height': `/* 调整正文行距与字距 */
-.ProseMirror {
-  line-height: 1.92;
-  letter-spacing: 0.015em;
-}`,
-  bg: `/* 修改画布底色 */
-:root {
-  --ui-bg: #f6f8fb;
-}`,
-  'minimal-chrome': `/* 隐藏顶栏非高频按钮（仍可通过快捷键或 Ctrl+K 呼出） */
-#btn-split,
-#btn-source,
-#btn-help {
-  display: none;
-}`,
-};
-
-/** 纯函数：轻量 CSS 语法体检，跳过字符串字面量与注释，避免误报 */
-export function validateCustomCss(css: string): CssCheck {
-  let inComment = false;
-  let commentLine = 1;
-  let quote = '';
-  let escaped = false;
-  let line = 1;
-  let segmentStart = 0;
-  let extraCloseLine = 0;
-  const braceLines: number[] = [];
-  const rules: Array<{ selector: string; bodyStart: number }> = [];
-  let dangerous = false;
-
-  for (let i = 0; i < css.length; i++) {
-    const ch = css[i];
-    if (ch === '\n') line += 1;
-    if (inComment) {
-      if (ch === '*' && css[i + 1] === '/') {
-        inComment = false;
-        i += 1;
-      }
-      continue;
-    }
-    if (quote) {
-      if (escaped) escaped = false;
-      else if (ch === '\\') escaped = true;
-      else if (ch === quote) quote = '';
-      continue;
-    }
-    if (ch === '/' && css[i + 1] === '*') {
-      inComment = true;
-      commentLine = line;
-      i += 1;
-      continue;
-    }
-    if (ch === '"' || ch === "'") {
-      quote = ch;
-      continue;
-    }
-    if (ch === '{') {
-      rules.push({ selector: css.slice(segmentStart, i), bodyStart: i + 1 });
-      braceLines.push(line);
-      continue;
-    }
-    if (ch === '}') {
-      if (!braceLines.length) {
-        if (!extraCloseLine) extraCloseLine = line;
-        continue;
-      }
-      braceLines.pop();
-      const rule = rules.pop();
-      if (
-        rule &&
-        matchesShellSelector(rule.selector) &&
-        hasDangerousDecl(css.slice(rule.bodyStart, i))
-      ) {
-        dangerous = true;
-      }
-      segmentStart = i + 1;
-    }
-  }
-
-  if (inComment) {
-    return { level: 'error', message: `第 ${commentLine} 行存在未闭合的注释 /*，本次未应用` };
-  }
-  if (extraCloseLine) {
-    return {
-      level: 'error',
-      message: `第 ${extraCloseLine} 行花括号不匹配，请检查 { } 后自动生效`,
-    };
-  }
-  if (braceLines.length) {
-    return {
-      level: 'error',
-      message: `第 ${braceLines[braceLines.length - 1]} 行花括号不匹配，请检查 { } 后自动生效`,
-    };
-  }
-  if (dangerous) {
-    return {
-      level: 'warn',
-      message: '检测到可能隐藏主界面的规则；若误操作可随时按 Ctrl+Alt+Shift+0 一键重置',
-    };
-  }
-  return { level: 'ok', message: '' };
-}
-
-function matchesShellSelector(selector: string): boolean {
-  const cleaned = selector.replace(/\/\*[\s\S]*?\*\//g, ' ');
-  return cleaned.split(',').some((part) => {
-    const trimmed = part.trim();
-    // 仅当选择器末段直接作用于 html / body / #shell 时预警，避免误伤隐藏单个子按钮
-    return /(?:^|[\s>+~])(?:html|body|#shell)(?:[.:#\[][^\s>+~]*)?$/i.test(trimmed);
-  });
-}
-
-function hasDangerousDecl(body: string): boolean {
-  return (
-    /display\s*:\s*none(?=\s|;|}|!|$)/i.test(body) ||
-    /visibility\s*:\s*hidden(?=\s|;|}|!|$)/i.test(body) ||
-    /opacity\s*:\s*0(?:\.0+)?(?=\s|;|}|!|$)/i.test(body)
-  );
-}
 
 function showToast(msg: string): void {
   const el = $('toast');
@@ -344,7 +140,6 @@ const blueEd = createBlueEditor({
   onSelectionChange: () => {
     // 选区变化时按需刷新
   },
-  onOpenAi: (text) => openAiDiffDialog(text),
   onOpenCard: (text) => openPublishDialog('card', text),
   onOpenLink: (href) => void handleOpenLink(href),
   onToast: showToast,
@@ -407,6 +202,87 @@ initHelpDialog({
   openHistoryDialog,
   openUpdateDialog,
 });
+
+initSkinEngine({ getSettings: () => settings, showToast } satisfies SkinEngineDeps);
+
+initExternalSync({
+  getTabs: () => tabs,
+  getActiveTab,
+  getActiveTabId: () => activeTabId,
+  renderTabBar,
+  getCurrentMarkdown,
+  isSourceMode: () => sourceMode,
+  setEditorMarkdown: (md, scrollTop) => blueEd.setMarkdown(md, scrollTop),
+  refreshWordsAndOutline,
+  syncSplitPane,
+  showToast,
+  saveActiveTab: () => saveActiveTab(false),
+} satisfies ExternalSyncDeps);
+
+initFileTree({
+  getTabs: () => tabs,
+  getActiveTab,
+  getActiveTabId: () => activeTabId,
+  activateTabFresh: (id) => {
+    activeTabId = '';
+    activateTab(id);
+  },
+  createTab: () => createTab({ title: '未命名.md', content: '' }),
+  renderTabBar,
+  refreshExternalBanner,
+  openFileByPath,
+  toggleSidebar,
+  switchSidebarPane,
+  showToast,
+  showConfirmDialog,
+  retainWatch,
+  releaseWatch,
+  revealSearchHit: (term) => {
+    $<HTMLInputElement>('find-input').value = term;
+    rebuildFindHits(term);
+    jumpFind(1);
+  },
+} satisfies FileTreeDeps);
+
+initFindAndCmd({
+  getEditorHost: () => blueEd,
+  getSettings: () => settings,
+  showToast,
+  toggleSidebar,
+  switchSidebarPane,
+  toggleSplitPane,
+  toggleSourceMode,
+  setFocusMode,
+  isFocusMode: () => focusMode,
+  setTypewriterMode,
+  isTypewriterMode: () => typewriterMode,
+  stepEditorFontSize,
+  resetEditorFontSize,
+  toggleEditorFullWidth,
+  resetSidebarAndEditorWidths,
+  runCnTypography,
+  copySelectionAsMarkdown,
+  openFileByPath,
+} satisfies FindCmdDeps);
+
+initSettingsDialog({
+  getSettings: () => settings,
+  showToast,
+  getEditorFontSize: () => editorFontSize,
+  applyEditorFontSize,
+  resetEditorFontSize,
+  formatFontSizeLabel,
+  getEditorLineHeight: () => editorLineHeight,
+  applyEditorLineHeight,
+  getEditorWidth: () => editorWidth,
+  applyEditorWidth,
+  getDefaultEditorWidth: () => DEFAULT_EDITOR_WIDTH,
+  setFocusMode,
+  isFocusMode: () => focusMode,
+  setTypewriterMode,
+  isTypewriterMode: () => typewriterMode,
+  toggleSidebar,
+} satisfies SettingsDialogDeps);
 
 // ---------- 平台标识与无边框桌面窗口控制 ----------
 function applyPlatformClasses(): void {
@@ -488,667 +364,9 @@ function bindWindowControls(): void {
   }
 }
 
-// ---------- 皮肤、明暗快切与调色盘 ----------
-interface AppearanceSnapshot {
-  skin: SkinId;
-  themeMode: ThemeMode;
-  lightSkin: SkinId;
-  darkSkin: SkinId;
-  customThemeId: string;
-}
-
-let activePreviewToken = 0;
-let isSkinPreviewing = false;
-let skinPopoverCommittedSnap: AppearanceSnapshot | null = null;
-let skinPopoverOpen = false;
-let closeSkinPopoverFn: (() => void) | null = null;
-
-function getSystemTone(): 'light' | 'dark' {
-  return systemDarkMq.matches ? 'dark' : 'light';
-}
-
-function normalizeLightSkin(id?: string | null): SkinId {
-  const m = migrateSkinId(id || DEFAULT_LIGHT_SKIN);
-  return getSkinMeta(m).tone === 'light' ? m : DEFAULT_LIGHT_SKIN;
-}
-
-function normalizeDarkSkin(id?: string | null): SkinId {
-  const m = id ? migrateSkinId(id) : DEFAULT_DARK_SKIN;
-  return getSkinMeta(m).tone === 'dark' ? m : DEFAULT_DARK_SKIN;
-}
-
-function captureAppearanceSnapshot(): AppearanceSnapshot {
-  return {
-    skin: migrateSkinId(settings.skin),
-    themeMode: currentThemeMode,
-    lightSkin: currentLightSkin,
-    darkSkin: currentDarkSkin,
-    customThemeId: settings.customThemeId || '',
-  };
-}
-
-function syncThemeToggleBtn(isDarkOverride?: boolean): void {
-  const btn = document.getElementById('btn-theme-toggle');
-  if (!btn) return;
-  const activeSkin = migrateSkinId(document.documentElement.dataset.skin || settings.skin);
-  const isDark =
-    isDarkOverride !== undefined
-      ? isDarkOverride
-      : settings.customThemeId
-        ? sampleWindowChrome().isDark
-        : getSkinMeta(activeSkin).tone === 'dark';
-  btn.innerHTML = iconSvg(isDark ? 'sun' : 'moon', 13);
-  const label = isDark ? '切换到浅色模式 (Ctrl+Shift+D)' : '切换到深色模式 (Ctrl+Shift+D)';
-  btn.title = label;
-  btn.setAttribute('aria-label', label);
-}
-
-function syncSettingsSkinCards(): void {
-  const activeSkin = migrateSkinId(document.documentElement.dataset.skin || settings.skin);
-  document.querySelectorAll<HTMLElement>('.skin-card').forEach((btn) => {
-    btn.classList.toggle('active', !settings.customThemeId && btn.dataset.skinCard === activeSkin);
-  });
-}
-
-function syncSkinUi(): void {
-  const activeSkin = migrateSkinId(document.documentElement.dataset.skin || settings.skin);
-  const meta = getSkinMeta(activeSkin);
-  const activeCustom = customThemes.find((t) => t.id === settings.customThemeId);
-
-  const labelEl = document.getElementById('skin-label');
-  if (labelEl) labelEl.textContent = activeCustom ? activeCustom.name : meta.name;
-
-  const pillBtn = document.getElementById('btn-skin-popover');
-  if (pillBtn) {
-    pillBtn.title = `当前皮肤：${activeCustom ? activeCustom.name : `${meta.name} (${meta.enName})`} · 点击打开调色盘`;
-  }
-
-  document.querySelectorAll<HTMLElement>('#skin-popover [data-theme-mode]').forEach((btn) => {
-    btn.classList.toggle('active', btn.dataset.themeMode === currentThemeMode);
-  });
-  document.querySelectorAll<HTMLElement>('#skin-popover-grid .skin-opt').forEach((btn) => {
-    btn.classList.toggle('active', !settings.customThemeId && btn.dataset.skinOpt === activeSkin);
-  });
-  document.querySelectorAll<HTMLElement>('#skin-popover-custom .skin-custom-item').forEach((btn) => {
-    const isCur = btn.dataset.customTheme === (settings.customThemeId || '');
-    btn.classList.toggle('active', isCur);
-    btn.querySelector('.skin-custom-check')?.classList.toggle('hidden', !isCur);
-  });
-
-  syncSettingsSkinCards();
-  const followBox = document.getElementById('set-theme-follow-system') as HTMLInputElement | null;
-  if (followBox) followBox.checked = currentThemeMode === 'system';
-  const lightSel = document.getElementById('set-light-skin') as HTMLSelectElement | null;
-  if (lightSel) lightSel.value = currentLightSkin;
-  const darkSel = document.getElementById('set-dark-skin') as HTMLSelectElement | null;
-  if (darkSel) darkSel.value = currentDarkSkin;
-
-  if (!activeCustom) syncThemeToggleBtn(meta.tone === 'dark');
-}
-
-function previewBuiltInSkin(skinId: SkinId): void {
-  activePreviewToken += 1;
-  isSkinPreviewing = true;
-  const valid = migrateSkinId(skinId);
-  const meta = getSkinMeta(valid);
-  document.documentElement.dataset.skin = valid;
-  removeStyleById('blue-custom-theme-style');
-  const labelEl = document.getElementById('skin-label');
-  if (labelEl) labelEl.textContent = meta.name;
-  syncThemeToggleBtn(meta.tone === 'dark');
-  scheduleSyncWindowChrome();
-}
-
-async function readCustomThemeCached(id: string): Promise<string> {
-  if (customThemeCssCache.has(id)) return customThemeCssCache.get(id)!;
-  const css = await bridge.themesRead(id);
-  customThemeCssCache.set(id, css);
-  return css;
-}
-
-async function previewCustomTheme(id: string): Promise<void> {
-  const token = ++activePreviewToken;
-  try {
-    const css = await readCustomThemeCached(id);
-    if (token !== activePreviewToken) return;
-    if (validateCustomCss(css).level === 'error') return;
-    isSkinPreviewing = true;
-    document.documentElement.dataset.skin = migrateSkinId(settings.skin);
-    setCustomThemeCss(css);
-    const theme = customThemes.find((t) => t.id === id);
-    const labelEl = document.getElementById('skin-label');
-    if (labelEl) labelEl.textContent = theme?.name || id;
-  } catch {
-    // 悬停预览失败时静默忽略，不弹窗打扰
-  }
-}
-
-async function restoreAppearanceSnapshot(snap: AppearanceSnapshot): Promise<void> {
-  const token = ++activePreviewToken;
-  isSkinPreviewing = false;
-  document.documentElement.dataset.skin = snap.skin;
-  settings.skin = snap.skin;
-  settings.customThemeId = snap.customThemeId;
-  currentThemeMode = snap.themeMode;
-  currentLightSkin = snap.lightSkin;
-  currentDarkSkin = snap.darkSkin;
-
-  if (snap.customThemeId) {
-    try {
-      const css = await readCustomThemeCached(snap.customThemeId);
-      if (token !== activePreviewToken) return;
-      setCustomThemeCss(css);
-    } catch {
-      removeStyleById('blue-custom-theme-style');
-    }
-  } else {
-    removeStyleById('blue-custom-theme-style');
-  }
-  syncSkinUi();
-  scheduleSyncWindowChrome();
-}
-
-// ---------- 原生窗口标题栏实时同步 ----------
-// 1×1 离屏画布复用，按真实图层顺序合成出 #topbar 肉眼所见的颜色
-const chromeCanvas = document.createElement('canvas');
-chromeCanvas.width = 1;
-chromeCanvas.height = 1;
-const chromeCtx = chromeCanvas.getContext('2d', { willReadFrequently: true });
-let lastChromeSig = '';
-let chromeFrame = 0;
-
-/** 把任意 CSS 颜色画进复用画布，返回该颜色自身的 alpha（0~255） */
-function chromeColorAlpha(color: string): number {
-  if (!chromeCtx) return 0;
-  chromeCtx.clearRect(0, 0, 1, 1);
-  chromeCtx.fillStyle = '#000000';
-  chromeCtx.fillStyle = color;
-  chromeCtx.fillRect(0, 0, 1, 1);
-  return chromeCtx.getImageData(0, 0, 1, 1).data[3];
-}
-
-/** 画一层颜色并读回精确 RGB，用于文字色等单层采样 */
-function chromeColorToRgb(color: string, fallback: [number, number, number]): [number, number, number] {
-  if (!chromeCtx) return fallback;
-  chromeCtx.clearRect(0, 0, 1, 1);
-  chromeCtx.fillStyle = '#000000';
-  chromeCtx.fillStyle = color;
-  chromeCtx.fillRect(0, 0, 1, 1);
-  const d = chromeCtx.getImageData(0, 0, 1, 1).data;
-  return [d[0], d[1], d[2]];
-}
-
-/**
- * 运行时真实采样顶栏颜色：不认皮肤名，六套内置皮肤、外部 themes/*.css
- * 与内联自定义 CSS 改出来的颜色都能被如实读回。
- */
-function sampleWindowChrome(): {
-  bg: [number, number, number];
-  text: [number, number, number];
-  isDark: boolean;
-} {
-  const rootStyle = getComputedStyle(document.documentElement);
-  const topbar = $('topbar');
-  const topbarStyle = topbar ? getComputedStyle(topbar) : null;
-  const panelVar = rootStyle.getPropertyValue('--ui-panel').trim();
-  const textVar = rootStyle.getPropertyValue('--ui-text').trim();
-  let topbarColor = topbarStyle ? topbarStyle.backgroundColor : '';
-
-  // 渐变会令 backgroundColor 完全透明，此时退回 --ui-panel；纯透明仍按图层自然合成
-  const hasGradient = !!topbarStyle && topbarStyle.backgroundImage !== 'none';
-  if (!topbarColor || (hasGradient && chromeColorAlpha(topbarColor) === 0)) {
-    topbarColor = panelVar || topbarColor;
-  }
-
-  let bg: [number, number, number] = [241, 245, 251];
-  if (chromeCtx) {
-    chromeCtx.clearRect(0, 0, 1, 1);
-    // 最底层兜底纯色 → body → #topbar，半透明层自然与下层合成
-    chromeCtx.fillStyle = rootStyle.getPropertyValue('--ui-bg').trim() || '#ffffff';
-    chromeCtx.fillRect(0, 0, 1, 1);
-    chromeCtx.fillStyle = getComputedStyle(document.body).backgroundColor;
-    chromeCtx.fillRect(0, 0, 1, 1);
-    if (topbarColor) {
-      chromeCtx.fillStyle = topbarColor;
-      chromeCtx.fillRect(0, 0, 1, 1);
-    }
-    const d = chromeCtx.getImageData(0, 0, 1, 1).data;
-    bg = [d[0], d[1], d[2]];
-  }
-
-  let textColor = topbarStyle ? topbarStyle.color : '';
-  if (!textColor || chromeColorAlpha(textColor) === 0) textColor = textVar || textColor;
-  const text: [number, number, number] = chromeColorToRgb(textColor, [19, 27, 46]);
-
-  const isDark = 0.299 * bg[0] + 0.587 * bg[1] + 0.114 * bg[2] < 140;
-  return { bg, text, isDark };
-}
-
-/** 合并同一帧内的多次样式变更，颜色签名不变则不重复 IPC */
-function scheduleSyncWindowChrome(): void {
-  if (chromeFrame) return;
-  chromeFrame = requestAnimationFrame(() => {
-    chromeFrame = 0;
-    const { bg, text, isDark } = sampleWindowChrome();
-    if (settings.customThemeId || settings.customCss?.trim()) {
-      syncThemeToggleBtn(isDark);
-    }
-    const sig = `${bg.join(',')}|${text.join(',')}|${isDark}`;
-    if (sig === lastChromeSig) return;
-    lastChromeSig = sig;
-    void bridge.syncWindowChrome(bg, text, isDark);
-  });
-}
-
-function hasDarkCustomBg(css: string): boolean {
-  const matches = [...css.matchAll(/--ui-bg\s*:\s*([^;}\n]+)/gi)];
-  const last = matches.length ? matches[matches.length - 1][1].trim() : '';
-  if (!last || /^(var\(|transparent|inherit|initial|unset)/i.test(last)) return false;
-  if (chromeColorAlpha(last) < 80) return false;
-  const [r, g, b] = chromeColorToRgb(last, [255, 255, 255]);
-  return 0.299 * r + 0.587 * g + 0.114 * b < 140;
-}
-
-function evaluateCustomCssStatus(css: string): CssCheck {
-  const check = validateCustomCss(css);
-  if (check.level !== 'ok') return check;
-  if (!css.trim()) return check;
-  const hasColorSchemeDark = /color-scheme\s*:\s*dark/i.test(css);
-  if (!hasColorSchemeDark && (getSkinMeta(settings.skin).tone === 'dark' || hasDarkCustomBg(css))) {
-    return {
-      level: 'warn',
-      message: '提示：深色底座或深背景自定义 CSS 中建议加上 color-scheme: dark;，滚动条与系统控件才会同步呈暗色',
-    };
-  }
-  return check;
-}
-
-function applySkin(
-  skin?: string | null,
-  opts: { persist?: boolean; clearCustom?: boolean; preserveMode?: boolean } = {}
-): void {
-  activePreviewToken += 1;
-  isSkinPreviewing = false;
-  const valid = migrateSkinId(skin);
-  const meta = getSkinMeta(valid);
-  document.documentElement.dataset.skin = valid;
-  settings.skin = valid;
-
-  if (meta.tone === 'light') {
-    currentLightSkin = valid;
-    settings.lightSkin = valid;
-  } else {
-    currentDarkSkin = valid;
-    settings.darkSkin = valid;
-  }
-
-  if (!opts.preserveMode) {
-    if (currentThemeMode === 'system') {
-      if (meta.tone !== getSystemTone()) currentThemeMode = meta.tone;
-    } else {
-      currentThemeMode = meta.tone;
-    }
-  }
-  settings.themeMode = currentThemeMode;
-
-  const clearCustom = opts.clearCustom !== false;
-  if (clearCustom) {
-    settings.customThemeId = '';
-    removeStyleById('blue-custom-theme-style');
-    setThemeHint(DEFAULT_THEME_HINT, 'ok');
-    const sel = document.getElementById('set-theme-select') as HTMLSelectElement | null;
-    if (sel) sel.value = '';
-  }
-
-  if (opts.persist !== false) {
-    void bridge.settingsSet({
-      skin: valid,
-      themeMode: currentThemeMode,
-      lightSkin: currentLightSkin,
-      darkSkin: currentDarkSkin,
-      ...(clearCustom ? { customThemeId: '' } : {}),
-    });
-  }
-  if (skinPopoverOpen) skinPopoverCommittedSnap = captureAppearanceSnapshot();
-  syncSkinUi();
-  if (settings.customCss?.trim()) setCssStatus(evaluateCustomCssStatus(settings.customCss));
-  scheduleSyncWindowChrome();
-}
-
-function setThemeMode(mode: ThemeMode, persist = true): void {
-  currentThemeMode = mode;
-  settings.themeMode = mode;
-  const targetSkin =
-    mode === 'system'
-      ? getSystemTone() === 'dark'
-        ? currentDarkSkin
-        : currentLightSkin
-      : mode === 'dark'
-        ? currentDarkSkin
-        : currentLightSkin;
-  applySkin(targetSkin, { persist, clearCustom: true, preserveMode: true });
-}
-
-function toggleLightDarkSkin(): void {
-  const currentlyDark = settings.customThemeId
-    ? sampleWindowChrome().isDark
-    : getSkinMeta(document.documentElement.dataset.skin || settings.skin).tone === 'dark';
-  const nextMode: ThemeMode = currentlyDark ? 'light' : 'dark';
-  setThemeMode(nextMode);
-  const nextMeta = getSkinMeta(nextMode === 'dark' ? currentDarkSkin : currentLightSkin);
-  showToast(`已切换到${nextMode === 'dark' ? '深色' : '浅色'}皮肤：${nextMeta.name}`);
-}
-
-// ---------- 自定义 CSS 主题注入 ----------
-function ensureStyleById(id: string): HTMLStyleElement {
-  const exists = document.getElementById(id) as HTMLStyleElement | null;
-  if (exists) return exists;
-  const el = document.createElement('style');
-  el.id = id;
-  document.head.appendChild(el);
-  return el;
-}
-
-function removeStyleById(id: string): void {
-  document.getElementById(id)?.remove();
-}
-
-function setCssStatus(check: CssCheck): void {
-  const el = document.getElementById('set-custom-css-status');
-  if (!el) return;
-  el.classList.remove('ok', 'warn', 'error');
-  el.textContent = check.level === 'ok' ? DEFAULT_CSS_STATUS : check.message;
-  el.classList.add(check.level);
-}
-
-function setThemeHint(message: string, level: CssCheckLevel = 'ok'): void {
-  const el = document.getElementById('set-theme-hint');
-  if (!el) return;
-  el.classList.remove('ok', 'warn', 'error');
-  el.textContent = message;
-  el.classList.add(level);
-}
-
-function setCustomThemeCss(css: string): void {
-  if (!css.trim()) {
-    removeStyleById('blue-custom-theme-style');
-    scheduleSyncWindowChrome();
-    return;
-  }
-  const el = ensureStyleById('blue-custom-theme-style');
-  // 保证外部主题始终位于内联附加 CSS 之前，确保「基础皮肤 → 外部主题 → 内联微调」层级恒定
-  const inlineCssEl = document.getElementById('blue-custom-css-style');
-  if (inlineCssEl && el.compareDocumentPosition(inlineCssEl) & Node.DOCUMENT_POSITION_PRECEDING) {
-    document.head.insertBefore(el, inlineCssEl);
-  }
-  el.textContent = css;
-  scheduleSyncWindowChrome();
-}
-
-function applyCustomCss(css: string, persist = true): void {
-  settings.customCss = css;
-  const check = evaluateCustomCssStatus(css);
-  setCssStatus(check);
-  // 语法残缺时保留用户输入但暂不注入，避免把界面写坏；补全后自动热生效
-  if (check.level === 'error') {
-    if (persist) void bridge.settingsSet({ customCss: css });
-    return;
-  }
-  if (!css.trim()) {
-    removeStyleById('blue-custom-css-style');
-  } else {
-    ensureStyleById('blue-custom-css-style').textContent = css;
-  }
-  scheduleSyncWindowChrome();
-  if (persist) void bridge.settingsSet({ customCss: css });
-}
-
-function clearCustomTheme(persist = true): void {
-  activePreviewToken += 1;
-  isSkinPreviewing = false;
-  settings.customThemeId = '';
-  removeStyleById('blue-custom-theme-style');
-  setThemeHint(DEFAULT_THEME_HINT, 'ok');
-  if (persist) void bridge.settingsSet({ customThemeId: '' });
-  const sel = document.getElementById('set-theme-select') as HTMLSelectElement | null;
-  if (sel) sel.value = '';
-  if (skinPopoverOpen) skinPopoverCommittedSnap = captureAppearanceSnapshot();
-  syncSkinUi();
-  scheduleSyncWindowChrome();
-}
-
-async function activateCustomTheme(id: string, persist = true): Promise<boolean> {
-  activePreviewToken += 1;
-  isSkinPreviewing = false;
-  try {
-    const css = await bridge.themesRead(id);
-    customThemeCssCache.set(id, css);
-    const check = validateCustomCss(css);
-    if (check.level === 'error') {
-      clearCustomTheme(persist);
-      const msg = `主题「${id}」存在 CSS 语法错误：${check.message}，已跳过注入`;
-      setThemeHint(`${msg}。请修正文件后重新选择。`, 'error');
-      showToast(msg);
-      return false;
-    }
-    setThemeHint(check.level === 'warn' ? check.message : DEFAULT_THEME_HINT, check.level);
-    document.documentElement.dataset.skin = migrateSkinId(settings.skin);
-    setCustomThemeCss(css);
-    settings.customThemeId = id;
-    if (persist) await bridge.settingsSet({ customThemeId: id });
-    const sel = document.getElementById('set-theme-select') as HTMLSelectElement | null;
-    if (sel) sel.value = id;
-    if (skinPopoverOpen) skinPopoverCommittedSnap = captureAppearanceSnapshot();
-    syncSkinUi();
-    return true;
-  } catch (err) {
-    showToast(`启用主题失败：${err}`);
-    clearCustomTheme(persist);
-    return false;
-  }
-}
-
-/** 重置全部自定义外观，作为写坏 CSS 的救命入口 */
-function resetCustomAppearance(): void {
-  activePreviewToken += 1;
-  settings.customThemeId = '';
-  settings.customCss = '';
-  removeStyleById('blue-custom-theme-style');
-  removeStyleById('blue-custom-css-style');
-  const ta = document.getElementById('set-custom-css') as HTMLTextAreaElement | null;
-  if (ta) ta.value = '';
-  const sel = document.getElementById('set-theme-select') as HTMLSelectElement | null;
-  if (sel) sel.value = '';
-  if (customCssTimer !== null) window.clearTimeout(customCssTimer);
-  customCssTimer = null;
-  setCssStatus({ level: 'ok', message: '' });
-  setThemeHint(DEFAULT_THEME_HINT, 'ok');
-  void bridge.settingsSet({ customThemeId: '', customCss: '' });
-  if (skinPopoverOpen) skinPopoverCommittedSnap = captureAppearanceSnapshot();
-  syncSkinUi();
-  scheduleSyncWindowChrome();
-  showToast('已重置自定义 CSS，恢复默认外观');
-}
-
-function renderSkinPopoverContents(): void {
-  const grid = document.getElementById('skin-popover-grid');
-  if (grid) {
-    grid.innerHTML = '';
-    const activeSkin = migrateSkinId(document.documentElement.dataset.skin || settings.skin);
-    for (const s of SKINS) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = `skin-opt${!settings.customThemeId && activeSkin === s.id ? ' active' : ''}`;
-      btn.dataset.skinOpt = s.id;
-      btn.title = `${s.name} · ${s.desc}`;
-      btn.innerHTML = `
-        <span class="skin-thumb" data-skin="${s.id}" aria-hidden="true"></span>
-        <span class="skin-opt-meta">
-          <span class="skin-opt-name">${s.name}</span>
-          <span class="skin-opt-sub">${s.enName}</span>
-        </span>`;
-      btn.addEventListener('mouseenter', () => {
-        if (!skinPopoverCommittedSnap) skinPopoverCommittedSnap = captureAppearanceSnapshot();
-        previewBuiltInSkin(s.id);
-      });
-      btn.addEventListener('focus', () => {
-        if (!skinPopoverCommittedSnap) skinPopoverCommittedSnap = captureAppearanceSnapshot();
-        previewBuiltInSkin(s.id);
-      });
-      btn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        isSkinPreviewing = false;
-        applySkin(s.id);
-        skinPopoverCommittedSnap = captureAppearanceSnapshot();
-        syncSkinUi();
-      });
-      grid.appendChild(btn);
-    }
-  }
-
-  const customEl = document.getElementById('skin-popover-custom');
-  if (customEl) {
-    customEl.innerHTML = '';
-    customEl.classList.toggle('hidden', !customThemes.length);
-    for (const theme of customThemes) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      const isCur = settings.customThemeId === theme.id;
-      btn.className = `skin-custom-item${isCur ? ' active' : ''}`;
-      btn.dataset.customTheme = theme.id;
-      btn.title = `外部主题：${theme.name}`;
-      const nameSpan = document.createElement('span');
-      nameSpan.textContent = theme.name;
-      const ico = document.createElement('span');
-      ico.className = `skin-custom-check${isCur ? '' : ' hidden'}`;
-      ico.innerHTML = iconSvg('check', 12);
-      btn.append(nameSpan, ico);
-      btn.addEventListener('mouseenter', () => {
-        if (!skinPopoverCommittedSnap) skinPopoverCommittedSnap = captureAppearanceSnapshot();
-        void previewCustomTheme(theme.id);
-      });
-      btn.addEventListener('click', async (e) => {
-        e.stopPropagation();
-        const ok = await activateCustomTheme(theme.id);
-        if (ok) {
-          isSkinPreviewing = false;
-          skinPopoverCommittedSnap = captureAppearanceSnapshot();
-          syncSkinUi();
-        }
-      });
-      customEl.appendChild(btn);
-    }
-  }
-  syncSkinUi();
-}
-
-function renderSettingsThemeOptions(): void {
-  const sel = $<HTMLSelectElement>('set-theme-select');
-  if (!sel) return;
-  sel.innerHTML = '';
-  const none = document.createElement('option');
-  none.value = '';
-  none.textContent = '不使用外部主题';
-  sel.appendChild(none);
-  for (const theme of customThemes) {
-    const opt = document.createElement('option');
-    opt.value = theme.id;
-    opt.textContent = theme.name;
-    sel.appendChild(opt);
-  }
-  sel.value = settings.customThemeId || '';
-}
-
-async function refreshCustomThemes(): Promise<void> {
-  customThemeCssCache.clear();
-  try {
-    customThemes = await bridge.themesList();
-  } catch (err) {
-    customThemes = [];
-    showToast(`读取主题列表失败：${err}`);
-  }
-  renderSkinPopoverContents();
-  renderSettingsThemeOptions();
-}
-
-function bindSkinControls(): void {
-  const btn = $('btn-skin-popover');
-  const pop = $('skin-popover');
-  const grid = $('skin-popover-grid');
-  const customBox = $('skin-popover-custom');
-
-  const restoreIfPreviewing = () => {
-    if (!skinPopoverCommittedSnap || !isSkinPreviewing) return;
-    void restoreAppearanceSnapshot(skinPopoverCommittedSnap);
-  };
-
-  const setOpen = (open: boolean) => {
-    if (open === skinPopoverOpen) return;
-    skinPopoverOpen = open;
-    if (open) {
-      skinPopoverCommittedSnap = captureAppearanceSnapshot();
-      isSkinPreviewing = false;
-      renderSkinPopoverContents();
-    } else {
-      restoreIfPreviewing();
-      skinPopoverCommittedSnap = null;
-      isSkinPreviewing = false;
-    }
-    pop.classList.toggle('hidden', !open);
-    btn.setAttribute('aria-expanded', String(open));
-  };
-  closeSkinPopoverFn = () => setOpen(false);
-
-  btn.addEventListener('click', () => setOpen(pop.classList.contains('hidden')));
-
-  pop.querySelectorAll<HTMLElement>('[data-theme-mode]').forEach((modeBtn) => {
-    modeBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const mode = modeBtn.dataset.themeMode as ThemeMode;
-      isSkinPreviewing = false;
-      setThemeMode(mode);
-      skinPopoverCommittedSnap = captureAppearanceSnapshot();
-      syncSkinUi();
-    });
-  });
-
-  grid.addEventListener('mouseleave', restoreIfPreviewing);
-  customBox.addEventListener('mouseleave', restoreIfPreviewing);
-  pop.addEventListener('mouseleave', restoreIfPreviewing);
-
-  $('btn-theme-toggle').addEventListener('click', toggleLightDarkSkin);
-
-  document.addEventListener('click', (e) => {
-    if (!skinPopoverOpen) return;
-    const target = e.target as Node;
-    if (!pop.contains(target) && !btn.contains(target)) setOpen(false);
-  });
-  window.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && skinPopoverOpen) setOpen(false);
-  });
-
-  const onSystemThemeChange = (e: MediaQueryListEvent) => {
-    if (currentThemeMode !== 'system') return;
-    const nextSkin = e.matches ? currentDarkSkin : currentLightSkin;
-    applySkin(nextSkin, { persist: true, clearCustom: !settings.customThemeId, preserveMode: true });
-    if (skinPopoverOpen) {
-      skinPopoverCommittedSnap = captureAppearanceSnapshot();
-      syncSkinUi();
-    }
-  };
-  if (typeof systemDarkMq.addEventListener === 'function') {
-    systemDarkMq.addEventListener('change', onSystemThemeChange);
-  }
-}
-
-/** 顶栏「发布 / 导出」按钮显隐：隐藏只影响入口，快捷键与命令面板照常可用 */
-function applyShowPublishButton(show: boolean, persist = true): void {
-  settings.showPublishButton = show;
-  $('btn-publish').classList.toggle('hidden', !show);
-  const box = $<HTMLInputElement>('set-show-publish');
-  if (box) box.checked = show;
-  if (persist) void bridge.settingsSet({ showPublishButton: show });
-}
+// ---------- 专注模式与打字退隐 ----------
+let typingFadeTimer: number | null = null;
+let lastTypingPointer: { x: number; y: number } | null = null;
 
 function clearTypingState(): void {
   if (typingFadeTimer !== null) {
@@ -1430,7 +648,6 @@ function bindWidthResizers(): void {
     applySidebarWidth(DEFAULT_SIDEBAR_WIDTH);
     showToast(`侧栏宽度已重置为 ${DEFAULT_SIDEBAR_WIDTH} px`);
   });
-
 }
 
 /** 状态栏版面排版三合一浮层：版心宽幅、字号、行距 */
@@ -1534,7 +751,8 @@ function renderTabBar(): void {
     titleSpan.textContent = tab.title;
     item.appendChild(titleSpan);
 
-    if (tab.dirty) {
+    // 未保存指示统一覆盖「用户改过」与「磁盘文件已消失」两种待处理状态
+    if (tab.dirty || tab.missingOnDisk) {
       const dot = document.createElement('span');
       dot.className = 'tab-dirty';
       item.appendChild(dot);
@@ -1560,7 +778,8 @@ function renderTabBar(): void {
   }
   const active = getActiveTab();
   if (active) {
-    document.title = `${active.title}${active.dirty ? ' •' : ''} — Blue Editor`;
+    const pending = active.dirty || active.missingOnDisk;
+    document.title = `${active.title}${pending ? ' •' : ''} — Blue Editor`;
   }
 }
 
@@ -1587,12 +806,18 @@ function activateTab(id: string): void {
   refreshExternalBanner();
   if (tab.path) {
     const dir = dirname(tab.path);
-    if (!workspaceDir) void setWorkspaceDir(dir);
+    if (!hasWorkspaceDir()) void setWorkspaceDir(dir);
     else highlightCurrentInTree();
   }
 }
 
-function createTab(opts: { title?: string; path?: string | null; content?: string; dirty?: boolean; eol?: 'LF' | 'CRLF' }): DocTab {
+function createTab(opts: {
+  title?: string;
+  path?: string | null;
+  content?: string;
+  dirty?: boolean;
+  eol?: 'LF' | 'CRLF';
+}): DocTab {
   if (opts.path) {
     const existing = tabs.find((t) => t.path && t.path.toLowerCase() === opts.path!.toLowerCase());
     if (existing) {
@@ -1628,166 +853,20 @@ function createTab(opts: { title?: string; path?: string | null; content?: strin
   return tab;
 }
 
-// ---------- 通用皮肤化确认弹窗与输入弹窗 ----------
-interface ConfirmDialogOptions {
-  title: string;
-  message: string;
-  primaryText: string;
-  secondaryText?: string;
-  cancelText?: string;
-  danger?: boolean;
-}
-
-function showConfirmDialog(opts: ConfirmDialogOptions): Promise<'primary' | 'secondary' | 'cancel'> {
-  const dlg = $<HTMLDialogElement>('confirm-dialog');
-  const titleEl = $('confirm-title');
-  const msgEl = $('confirm-message');
-  const cancelBtn = $<HTMLButtonElement>('confirm-btn-cancel');
-  const secondaryBtn = $<HTMLButtonElement>('confirm-btn-secondary');
-  const primaryBtn = $<HTMLButtonElement>('confirm-btn-primary');
-
-  titleEl.textContent = opts.title;
-  msgEl.textContent = opts.message;
-  cancelBtn.textContent = opts.cancelText || '取消';
-  primaryBtn.textContent = opts.primaryText;
-
-  if (opts.secondaryText) {
-    secondaryBtn.textContent = opts.secondaryText;
-    secondaryBtn.classList.remove('hidden');
-  } else {
-    secondaryBtn.classList.add('hidden');
-  }
-
-  if (opts.danger) {
-    primaryBtn.style.background = 'var(--ui-danger)';
-    primaryBtn.style.borderColor = 'var(--ui-danger)';
-  } else {
-    primaryBtn.style.background = '';
-    primaryBtn.style.borderColor = '';
-  }
-
-  return new Promise((resolve) => {
-    let settled = false;
-    const cleanup = () => {
-      cancelBtn.removeEventListener('click', onCancel);
-      secondaryBtn.removeEventListener('click', onSecondary);
-      primaryBtn.removeEventListener('click', onPrimary);
-      dlg.removeEventListener('close', onClose);
-    };
-    const finish = (choice: 'primary' | 'secondary' | 'cancel') => {
-      if (settled) return;
-      settled = true;
-      cleanup();
-      if (dlg.open) dlg.close();
-      resolve(choice);
-    };
-    const onPrimary = () => finish('primary');
-    const onSecondary = () => finish('secondary');
-    const onCancel = () => finish('cancel');
-    const onClose = () => finish('cancel');
-
-    cancelBtn.addEventListener('click', onCancel);
-    secondaryBtn.addEventListener('click', onSecondary);
-    primaryBtn.addEventListener('click', onPrimary);
-    dlg.addEventListener('close', onClose);
-
-    dlg.showModal();
-    (opts.danger ? cancelBtn : primaryBtn).focus();
-  });
-}
-
-interface InputDialogOptions {
-  title: string;
-  label: string;
-  value: string;
-  placeholder?: string;
-  validate?: (val: string) => string | null;
-}
-
-function showInputDialog(opts: InputDialogOptions): Promise<string | null> {
-  const dlg = $<HTMLDialogElement>('input-dialog');
-  const titleEl = $('input-title');
-  const labelEl = $('input-label');
-  const field = $<HTMLInputElement>('input-field');
-  const errorEl = $('input-error');
-  const cancelBtn = $<HTMLButtonElement>('input-btn-cancel');
-  const okBtn = $<HTMLButtonElement>('input-btn-ok');
-
-  titleEl.textContent = opts.title;
-  labelEl.textContent = opts.label;
-  field.value = opts.value;
-  field.placeholder = opts.placeholder || '';
-  errorEl.textContent = '';
-  errorEl.classList.add('hidden');
-
-  return new Promise((resolve) => {
-    let settled = false;
-    const cleanup = () => {
-      cancelBtn.removeEventListener('click', onCancel);
-      okBtn.removeEventListener('click', onOk);
-      field.removeEventListener('keydown', onKey);
-      field.removeEventListener('input', onInput);
-      dlg.removeEventListener('close', onClose);
-    };
-    const finish = (val: string | null) => {
-      if (settled) return;
-      settled = true;
-      cleanup();
-      if (dlg.open) dlg.close();
-      resolve(val);
-    };
-    const submit = () => {
-      const val = field.value;
-      const err = opts.validate ? opts.validate(val) : null;
-      if (err) {
-        errorEl.textContent = err;
-        errorEl.classList.remove('hidden');
-        field.focus();
-        return;
-      }
-      finish(val);
-    };
-    const onOk = () => submit();
-    const onCancel = () => finish(null);
-    const onClose = () => finish(null);
-    const onInput = () => {
-      if (!errorEl.classList.contains('hidden')) {
-        errorEl.textContent = '';
-        errorEl.classList.add('hidden');
-      }
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.isComposing) return;
-      if (e.key === 'Enter') {
-        e.preventDefault();
-        submit();
-      }
-    };
-
-    cancelBtn.addEventListener('click', onCancel);
-    okBtn.addEventListener('click', onOk);
-    field.addEventListener('keydown', onKey);
-    field.addEventListener('input', onInput);
-    dlg.addEventListener('close', onClose);
-
-    dlg.showModal();
-    field.focus();
-    const dot = field.value.lastIndexOf('.');
-    if (dot > 0) field.setSelectionRange(0, dot);
-    else field.select();
-  });
-}
-
 async function closeTab(id: string): Promise<void> {
   const idx = tabs.findIndex((t) => t.id === id);
   if (idx === -1) return;
   const tab = tabs[idx];
-  if (tab.dirty) {
+  // 磁盘文件已消失的干净标签同样需要关闭前确认，便于重新保存
+  if (tab.dirty || tab.missingOnDisk) {
+    const removedOnly = !tab.dirty && Boolean(tab.missingOnDisk);
     const choice = await showConfirmDialog({
-      title: '保存未完成的修改？',
-      message: `文档「${tab.title}」还有未保存的改动，关闭前要保存吗？`,
+      title: removedOnly ? '重新保存已移除的文件？' : '保存未完成的修改？',
+      message: removedOnly
+        ? `原文件「${tab.title}」已从磁盘移除，是否重新保存？`
+        : `文档「${tab.title}」还有未保存的改动，关闭前要保存吗？`,
       primaryText: '保存并关闭',
-      secondaryText: '不保存直接关闭',
+      secondaryText: removedOnly ? '直接关闭' : '不保存直接关闭',
       cancelText: '取消',
     });
     if (choice === 'cancel') return;
@@ -1799,6 +878,8 @@ async function closeTab(id: string): Promise<void> {
   }
   const curIdx = tabs.findIndex((t) => t.id === id);
   if (curIdx === -1) return;
+  window.clearTimeout(draftTimers.get(tab.id));
+  draftTimers.delete(tab.id);
   void bridge.draftClear(tab.id);
   tabs.splice(curIdx, 1);
   void releaseWatch(tab.path);
@@ -1826,7 +907,7 @@ async function openFileByPath(filePath: string): Promise<DocTab | null> {
       dirty: false,
       eol: res.eol,
     });
-    if (!workspaceDir) {
+    if (!hasWorkspaceDir()) {
       void setWorkspaceDir(dirname(res.path));
     } else {
       highlightCurrentInTree();
@@ -1862,11 +943,25 @@ async function saveActiveTab(saveAs = false): Promise<boolean> {
     tab.title = basename(targetPath);
     tab.dirty = false;
     tab.externalChange = null;
+    tab.missingOnDisk = false;
+    // 另存为覆盖了另一个已打开标签的文件：释放旧标签并清理其草稿，避免两个标签绑定同一路径
+    const duplicate = tabs.find(
+      (t) => t.id !== tab.id && t.path && normPath(t.path) === normPath(targetPath)
+    );
+    if (duplicate) {
+      window.clearTimeout(draftTimers.get(duplicate.id));
+      draftTimers.delete(duplicate.id);
+      void bridge.draftClear(duplicate.id);
+      void releaseWatch(duplicate.path);
+      tabs = tabs.filter((t) => t.id !== duplicate.id);
+    }
+    window.clearTimeout(draftTimers.get(tab.id));
+    draftTimers.delete(tab.id);
     void bridge.draftClear(tab.id);
     renderTabBar();
     refreshExternalBanner();
     showToast(`已保存 ${tab.title}`);
-    if (!workspaceDir) void setWorkspaceDir(dirname(targetPath));
+    if (!hasWorkspaceDir()) void setWorkspaceDir(dirname(targetPath));
     else void refreshFileTree();
     return true;
   } catch (err) {
@@ -1876,11 +971,15 @@ async function saveActiveTab(saveAs = false): Promise<boolean> {
 }
 
 function scheduleDraftSave(tab: DocTab): void {
-  window.clearTimeout(draftTimer);
-  draftTimer = window.setTimeout(() => {
-    if (!tab.dirty) return;
-    void bridge.draftSave(tab.id, tab.path, getCurrentMarkdown());
-  }, 1500);
+  window.clearTimeout(draftTimers.get(tab.id));
+  draftTimers.set(tab.id, window.setTimeout(() => {
+    draftTimers.delete(tab.id);
+    // 标签已关闭或从文件树删除后不再补写草稿
+    if (!tabs.includes(tab) || !tab.dirty) return;
+    // 非激活标签只存自身内容，避免读成当前编辑器里另一篇文档
+    const content = tab.id === activeTabId ? getCurrentMarkdown() : tab.content;
+    void bridge.draftSave(tab.id, tab.path, content);
+  }, 1500));
 }
 
 async function handleOpenLink(href: string): Promise<void> {
@@ -1941,669 +1040,7 @@ function syncSplitPane(): void {
   }
 }
 
-// ---------- 侧栏：文件树 / 大纲 / Rust 全文件夹毫秒搜索 ----------
-const normPath = (p: string): string => p.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
-
-function isSamePath(a?: string | null, b?: string | null): boolean {
-  return Boolean(a && b && normPath(a) === normPath(b));
-}
-
-function isPathInside(childPath: string, parentDir: string): boolean {
-  const c = normPath(childPath);
-  const p = normPath(parentDir);
-  return c === p || c.startsWith(`${p}/`);
-}
-
-function replacePathPrefix(fullPath: string, oldDir: string, newDir: string): string {
-  const normFull = fullPath.replace(/\\/g, '/');
-  const normOld = oldDir.replace(/\\/g, '/').replace(/\/+$/, '');
-  const normNew = newDir.replace(/\\/g, '/').replace(/\/+$/, '');
-  if (!normFull.toLowerCase().startsWith(normOld.toLowerCase())) return fullPath;
-  const rest = normFull.slice(normOld.length);
-  const sep = newDir.includes('\\') ? '\\' : '/';
-  return `${normNew}${rest}`.replace(/[\\/]/g, sep);
-}
-
-// ---------- 外部文件变更：监听引用计数与冲突横幅 ----------
-function retainWatch(path: string | null): void {
-  if (!path) return;
-  const key = normPath(path);
-  const cur = watchRefs.get(key);
-  if (cur) {
-    cur.count += 1;
-    return;
-  }
-  watchRefs.set(key, { path, count: 1 });
-  void bridge.watchFile(path);
-}
-
-async function releaseWatch(path: string | null): Promise<void> {
-  if (!path) return;
-  const key = normPath(path);
-  const cur = watchRefs.get(key);
-  if (!cur) return;
-  cur.count -= 1;
-  if (cur.count > 0) return;
-  watchRefs.delete(key);
-  await bridge.unwatchFile(cur.path);
-}
-
-function refreshExternalBanner(): void {
-  const banner = document.getElementById('external-change-banner');
-  if (!banner) return;
-  const tab = getActiveTab();
-  const kind = tab?.externalChange;
-  if (!kind) {
-    banner.classList.add('hidden');
-    return;
-  }
-  banner.classList.remove('hidden');
-  banner.dataset.kind = kind;
-  $('external-change-text').textContent =
-    kind === 'removed'
-      ? `「${tab.title}」在磁盘上已被外部移动或删除`
-      : `「${tab.title}」在外部被修改，当前文档有未保存改动`;
-  $('ext-btn-primary').textContent = kind === 'removed' ? '重新保存' : '加载磁盘版本';
-  $('ext-btn-diff').classList.toggle('hidden', kind === 'removed');
-}
-
-/** 用磁盘内容静默替换标签内容；激活标签保留当前滚动位置 */
-function applyDiskContent(tab: DocTab, content: string, eol: 'LF' | 'CRLF', toast: boolean): void {
-  const isActive = tab.id === activeTabId;
-  const srcEl = $<HTMLTextAreaElement>('source-editor');
-  const scroll = isActive
-    ? sourceMode
-      ? srcEl.scrollTop
-      : $('wysiwyg-scroll').scrollTop
-    : tab.scrollTop ?? 0;
-
-  tab.content = content;
-  tab.eol = eol;
-  tab.dirty = false;
-  tab.externalChange = null;
-
-  if (isActive) {
-    tab.scrollTop = scroll;
-    if (sourceMode) {
-      srcEl.value = content;
-      srcEl.scrollTop = scroll;
-      $('stat-perf').textContent = '源码模式';
-    } else {
-      const ms = blueEd.setMarkdown(content, scroll);
-      $('stat-perf').textContent = `渲染 ${ms} ms`;
-    }
-    refreshWordsAndOutline();
-    syncSplitPane();
-    refreshExternalBanner();
-    requestAnimationFrame(() => {
-      if (sourceMode) srcEl.scrollTop = scroll;
-      else $('wysiwyg-scroll').scrollTop = scroll;
-    });
-  }
-  renderTabBar();
-  if (toast) showToast(`「${tab.title}」已在外部更新，已自动刷新`);
-}
-
-async function handleExternalFileChange(ev: ExternalFileChangeEvent): Promise<void> {
-  const key = normPath(ev.path);
-  const matched = tabs.filter((t) => t.path && normPath(t.path) === key);
-  if (!matched.length) return;
-
-  for (const tab of matched) {
-    if (ev.kind === 'removed') {
-      // 文件已不在磁盘：保留用户内容，标脏提醒重新保存
-      tab.externalChange = 'removed';
-      tab.dirty = true;
-      renderTabBar();
-      if (tab.id === activeTabId) refreshExternalBanner();
-      continue;
-    }
-
-    if (tab.dirty) {
-      // 绝不覆盖未保存内容，只提示冲突
-      tab.externalChange = 'modified';
-      if (tab.id === activeTabId) refreshExternalBanner();
-      continue;
-    }
-
-    try {
-      const res = await bridge.readTextFile(tab.path!);
-      if (!tabs.includes(tab)) continue;
-      // 读盘期间用户可能开始输入，再确认一次，绝不覆盖新的未保存内容
-      if (tab.dirty) {
-        tab.externalChange = 'modified';
-        if (tab.id === activeTabId) refreshExternalBanner();
-        continue;
-      }
-      const current = tab.id === activeTabId ? getCurrentMarkdown() : tab.content;
-      if (res.content === current) {
-        if (tab.externalChange) {
-          tab.externalChange = null;
-          if (tab.id === activeTabId) refreshExternalBanner();
-        }
-        continue;
-      }
-      applyDiskContent(tab, res.content, res.eol, tab.id === activeTabId);
-    } catch {
-      // 可能刚好被删除或暂时不可读，等下一轮事件再判断
-    }
-  }
-}
-
-async function loadDiskVersion(): Promise<void> {
-  const tab = getActiveTab();
-  if (!tab?.path) return;
-  if (tab.dirty) {
-    try {
-      await bridge.historySnap(tab.path, getCurrentMarkdown());
-    } catch {
-      // 留档失败不阻断加载
-    }
-  }
-  try {
-    const res = await bridge.readTextFile(tab.path);
-    applyDiskContent(tab, res.content, res.eol, false);
-    showToast('已加载磁盘最新版本');
-  } catch (err) {
-    showToast(`读取磁盘版本失败: ${err}`);
-  }
-}
-
-async function showExternalConflictDiff(): Promise<void> {
-  const tab = getActiveTab();
-  if (!tab?.path) return;
-  try {
-    const disk = await bridge.readTextFile(tab.path);
-    $('conflict-title').textContent = `「${tab.title}」外部变更对比`;
-    // 红色为磁盘版本，绿色为当前未保存内容
-    renderDiffHtml($('conflict-diff'), disk.content, getCurrentMarkdown());
-    $<HTMLDialogElement>('conflict-dialog').showModal();
-  } catch (err) {
-    showToast(`读取磁盘版本失败: ${err}`);
-  }
-}
-
-function bindExternalChangeBanner(): void {
-  $('ext-btn-primary').addEventListener('click', () => {
-    const tab = getActiveTab();
-    if (tab?.externalChange === 'removed') void saveActiveTab(false);
-    else void loadDiskVersion();
-  });
-  $('ext-btn-diff').addEventListener('click', () => void showExternalConflictDiff());
-  $('ext-btn-ignore').addEventListener('click', () => {
-    const tab = getActiveTab();
-    if (!tab) return;
-    tab.externalChange = null;
-    refreshExternalBanner();
-  });
-  $('conflict-btn-load').addEventListener('click', async () => {
-    $<HTMLDialogElement>('conflict-dialog').close();
-    await loadDiskVersion();
-  });
-}
-
-function validateFileName(raw: string): string | null {
-  const name = raw.trim();
-  if (!name) return '名称不能为空';
-  if (name === '.' || name === '..') return '名称不合法';
-  if (/[\/\\:*?"<>|\u0000-\u001f]/.test(name)) return '名称不能包含 / \\ : * ? " < > | 等字符';
-  return null;
-}
-
-function getNewItemTargetDir(): string | null {
-  if (!workspaceDir) return null;
-  if (selectedTreePath && selectedTreeKind === 'dir') return selectedTreePath;
-  if (selectedTreePath && selectedTreeKind === 'file') return dirname(selectedTreePath);
-  return workspaceDir;
-}
-
-function setTreeSelection(path: string | null, kind: 'file' | 'dir' | null): void {
-  selectedTreePath = path;
-  selectedTreeKind = kind;
-  $('file-tree').querySelectorAll<HTMLElement>('li[data-path]').forEach((li) => {
-    li.setAttribute('aria-selected', String(Boolean(path && isSamePath(li.dataset.path, path))));
-  });
-}
-
-function findTreeLiByPath(targetPath: string): HTMLElement | null {
-  const items = $('file-tree').querySelectorAll<HTMLElement>('li[data-path]');
-  for (const li of items) {
-    if (isSamePath(li.dataset.path, targetPath)) return li;
-  }
-  return null;
-}
-
-async function setWorkspaceDir(dir: string): Promise<void> {
-  workspaceDir = dir;
-  selectedTreePath = null;
-  selectedTreeKind = null;
-  dirCache.clear();
-  $('workspace-dir').textContent = basename(dir) || dir;
-  $('workspace-dir').title = dir;
-  void bridge.settingsSet({ recentDir: dir });
-  await refreshFileTree();
-}
-
-async function loadDirEntries(dir: string) {
-  if (dirCache.has(dir)) return dirCache.get(dir)!;
-  const res = await bridge.listDir(dir);
-  const val = { dirs: res.dirs, files: res.files };
-  dirCache.set(dir, val);
-  return val;
-}
-
-async function refreshFileTree(): Promise<void> {
-  const ul = $('file-tree');
-  ul.innerHTML = '';
-  workspaceFilesFlat = [];
-  if (!workspaceDir) {
-    ul.innerHTML = '<li class="empty-tip">点击上方「打开」或「目录」载入本地笔记文件夹</li>';
-    return;
-  }
-  await appendTreeNodes(ul, workspaceDir, 0);
-  if (!ul.children.length) {
-    ul.innerHTML = '<li class="empty-tip">该目录下暂无 Markdown 文件</li>';
-  }
-  highlightCurrentInTree();
-  if (selectedTreePath) setTreeSelection(selectedTreePath, selectedTreeKind);
-}
-
-async function appendTreeNodes(ul: HTMLElement, dir: string, depth: number): Promise<void> {
-  const { dirs, files } = await loadDirEntries(dir);
-  for (const d of dirs) {
-    const expanded = expandedDirs.has(d.path);
-    const li = document.createElement('li');
-    li.tabIndex = -1;
-    li.dataset.path = d.path;
-    li.dataset.kind = 'dir';
-    li.dataset.dir = dir;
-    li.dataset.depth = String(depth);
-    li.style.setProperty('--tree-depth', String(depth));
-    li.style.paddingLeft = `${6 + depth * 14}px`;
-    li.title = d.path;
-    li.innerHTML = `<span class="tw">${iconSvg(expanded ? 'chevronDown' : 'chevronRight', 13)}</span><span class="tree-ico">${iconSvg(expanded ? 'folderOpen' : 'folder', 14)}</span><span class="tree-name"></span>`;
-    li.querySelector('.tree-name')!.textContent = d.name;
-
-    li.addEventListener('click', (e) => {
-      if ((e.target as HTMLElement | null)?.closest('.tree-inline-input')) return;
-      setTreeSelection(d.path, 'dir');
-      if (expandedDirs.has(d.path)) expandedDirs.delete(d.path);
-      else expandedDirs.add(d.path);
-      void refreshFileTree();
-    });
-    li.addEventListener('contextmenu', (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      setTreeSelection(d.path, 'dir');
-      openTreeContextMenu(e.clientX, e.clientY, d.path, d.path, 'dir');
-    });
-    ul.appendChild(li);
-    if (expanded) await appendTreeNodes(ul, d.path, depth + 1);
-  }
-  for (const f of files) {
-    workspaceFilesFlat.push(f);
-    const li = document.createElement('li');
-    li.tabIndex = -1;
-    li.dataset.path = f.path;
-    li.dataset.kind = 'file';
-    li.dataset.dir = dir;
-    li.dataset.depth = String(depth);
-    li.style.setProperty('--tree-depth', String(depth));
-    li.style.paddingLeft = `${26 + depth * 14}px`;
-    li.title = f.path;
-    li.innerHTML = `<span class="tree-ico">${iconSvg('file', 14)}</span><span class="tree-name"></span>`;
-    li.querySelector('.tree-name')!.textContent = f.name;
-
-    li.addEventListener('click', (e) => {
-      if ((e.target as HTMLElement | null)?.closest('.tree-inline-input')) return;
-      setTreeSelection(f.path, 'file');
-      li.focus({ preventScroll: true });
-      void openFileByPath(f.path);
-    });
-    li.addEventListener('contextmenu', (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      setTreeSelection(f.path, 'file');
-      openTreeContextMenu(e.clientX, e.clientY, dirname(f.path), f.path, 'file');
-    });
-    ul.appendChild(li);
-  }
-}
-
-function highlightCurrentInTree(): void {
-  const curPath = getActiveTab()?.path;
-  $('file-tree').querySelectorAll('li[data-path]').forEach((li) => {
-    const el = li as HTMLElement;
-    el.classList.toggle('current', Boolean(el.dataset.kind === 'file' && isSamePath(el.dataset.path, curPath)));
-  });
-}
-
-function closeTreeContextMenu(): void {
-  $('tree-context-menu').classList.add('hidden');
-}
-
-function openTreeContextMenu(
-  x: number,
-  y: number,
-  targetDir: string,
-  itemPath: string | null,
-  itemKind: 'file' | 'dir' | null
-): void {
-  treeMenuTargetDir = targetDir;
-  treeMenuItemPath = itemPath;
-  treeMenuItemKind = itemKind;
-
-  const menu = $('tree-context-menu');
-  const hasItem = Boolean(itemPath && itemKind);
-  menu.querySelectorAll<HTMLElement>('[data-tree-act="rename"], [data-tree-act="delete"]').forEach((btn) => {
-    btn.classList.toggle('hidden', !hasItem);
-  });
-  const seps = menu.querySelectorAll<HTMLElement>('.ctx-sep');
-  if (seps[1]) seps[1].classList.toggle('hidden', !hasItem);
-
-  menu.style.visibility = 'hidden';
-  menu.classList.remove('hidden');
-  const rect = menu.getBoundingClientRect();
-  const left = Math.max(8, Math.min(x, window.innerWidth - rect.width - 8));
-  const top = Math.max(8, Math.min(y, window.innerHeight - rect.height - 8));
-  menu.style.left = `${left}px`;
-  menu.style.top = `${top}px`;
-  menu.style.visibility = '';
-}
-
-async function startInlineTreeCreate(kind: 'file' | 'dir', targetDir: string): Promise<void> {
-  if (!workspaceDir) return;
-  if ($('sidebar').classList.contains('hidden')) toggleSidebar(true);
-  switchSidebarPane('files');
-
-  if (!isSamePath(targetDir, workspaceDir)) {
-    expandedDirs.add(targetDir);
-  }
-  dirCache.delete(targetDir);
-  await refreshFileTree();
-
-  const ul = $('file-tree');
-  ul.querySelector('.empty-tip')?.remove();
-  ul.querySelector('.tree-inline-row')?.remove();
-
-  let depth = 0;
-  let anchor: HTMLElement | null = null;
-  if (!isSamePath(targetDir, workspaceDir)) {
-    anchor = findTreeLiByPath(targetDir);
-    if (anchor) depth = Number(anchor.dataset.depth || 0) + 1;
-  }
-
-  const row = document.createElement('li');
-  row.className = 'tree-inline-row';
-  row.dataset.depth = String(depth);
-  row.style.setProperty('--tree-depth', String(depth));
-  row.style.paddingLeft = `${(kind === 'dir' ? 6 : 26) + depth * 14}px`;
-
-  if (kind === 'dir') {
-    const tw = document.createElement('span');
-    tw.className = 'tw';
-    tw.innerHTML = iconSvg('chevronRight', 13);
-    row.appendChild(tw);
-  }
-  const ico = document.createElement('span');
-  ico.className = 'tree-ico';
-  ico.innerHTML = iconSvg(kind === 'dir' ? 'folder' : 'file', 14);
-  const input = document.createElement('input');
-  input.type = 'text';
-  input.className = 'tree-inline-input';
-  input.value = kind === 'file' ? '新笔记.md' : '新建文件夹';
-  input.placeholder = kind === 'file' ? '输入文件名，回车创建…' : '输入文件夹名，回车创建…';
-  row.append(ico, input);
-
-  if (anchor && anchor.parentElement === ul) {
-    anchor.insertAdjacentElement('afterend', row);
-  } else {
-    ul.prepend(row);
-  }
-
-  let settled = false;
-  const cancel = () => {
-    if (settled) return;
-    settled = true;
-    row.remove();
-    if (!ul.children.length) void refreshFileTree();
-  };
-  const commit = async () => {
-    if (settled) return;
-    const raw = input.value.trim();
-    const err = validateFileName(raw);
-    if (err) {
-      settled = true;
-      row.remove();
-      showToast(err);
-      if (!ul.children.length) void refreshFileTree();
-      return;
-    }
-    settled = true;
-    try {
-      if (kind === 'file') {
-        const created = await bridge.createFile(targetDir, raw);
-        dirCache.delete(targetDir);
-        setTreeSelection(created, 'file');
-        await refreshFileTree();
-        if (/\.(md|markdown|mdown|txt)$/i.test(created)) {
-          await openFileByPath(created);
-        }
-      } else {
-        const created = await bridge.createDir(targetDir, raw);
-        dirCache.delete(targetDir);
-        expandedDirs.add(created);
-        setTreeSelection(created, 'dir');
-        await refreshFileTree();
-      }
-    } catch (createErr) {
-      row.remove();
-      showToast(`新建失败: ${createErr}`);
-      await refreshFileTree();
-    }
-  };
-
-  input.addEventListener('keydown', (e) => {
-    e.stopPropagation();
-    if (e.isComposing) return;
-    if (e.key === 'Enter') {
-      e.preventDefault();
-      void commit();
-    } else if (e.key === 'Escape') {
-      e.preventDefault();
-      cancel();
-    }
-  });
-  input.addEventListener('blur', () => {
-    if (!settled) cancel();
-  });
-
-  input.focus();
-  if (kind === 'file') {
-    const dot = input.value.lastIndexOf('.');
-    if (dot > 0) input.setSelectionRange(0, dot);
-    else input.select();
-  } else {
-    input.select();
-  }
-}
-
-function startInlineTreeRename(itemPath: string, kind: 'file' | 'dir'): void {
-  const li = findTreeLiByPath(itemPath);
-  if (!li) return;
-  const nameSpan = li.querySelector<HTMLElement>('.tree-name');
-  if (!nameSpan) return;
-
-  const oldName = nameSpan.textContent || basename(itemPath);
-  const input = document.createElement('input');
-  input.type = 'text';
-  input.className = 'tree-inline-input';
-  input.value = oldName;
-  nameSpan.replaceWith(input);
-
-  let settled = false;
-  const restore = () => {
-    if (settled) return;
-    settled = true;
-    input.replaceWith(nameSpan);
-  };
-  const commit = async () => {
-    if (settled) return;
-    const nextName = input.value.trim();
-    if (!nextName || nextName === oldName) {
-      restore();
-      return;
-    }
-    const err = validateFileName(nextName);
-    if (err) {
-      showToast(err);
-      restore();
-      return;
-    }
-    settled = true;
-    const affected = tabs.filter((tab) =>
-      tab.path ? (kind === 'file' ? isSamePath(tab.path, itemPath) : isPathInside(tab.path, itemPath)) : false
-    );
-    // 重命名前先撤销监听，避免系统把旧路径的删除事件误报成外部改动
-    await Promise.all(affected.map((tab) => releaseWatch(tab.path)));
-    let watchesRestored = false;
-    try {
-      const newPath = await bridge.renameItem(itemPath, nextName);
-      if (kind === 'file') {
-        for (const tab of tabs) {
-          if (isSamePath(tab.path, itemPath)) {
-            tab.path = newPath;
-            tab.title = basename(newPath);
-          }
-        }
-      } else {
-        const nextExpanded = new Set<string>();
-        for (const p of expandedDirs) {
-          nextExpanded.add(isPathInside(p, itemPath) ? replacePathPrefix(p, itemPath, newPath) : p);
-        }
-        expandedDirs.clear();
-        nextExpanded.forEach((p) => expandedDirs.add(p));
-        for (const tab of tabs) {
-          if (tab.path && isPathInside(tab.path, itemPath)) {
-            tab.path = replacePathPrefix(tab.path, itemPath, newPath);
-          }
-        }
-      }
-      for (const tab of affected) retainWatch(tab.path);
-      watchesRestored = true;
-      dirCache.clear();
-      setTreeSelection(newPath, kind);
-      renderTabBar();
-      await refreshFileTree();
-      showToast(`已重命名为 ${basename(newPath)}`);
-    } catch (renameErr) {
-      if (!watchesRestored) for (const tab of affected) retainWatch(tab.path);
-      input.replaceWith(nameSpan);
-      showToast(`重命名失败: ${renameErr}`);
-    }
-  };
-
-  input.addEventListener('click', (e) => e.stopPropagation());
-  input.addEventListener('keydown', (e) => {
-    e.stopPropagation();
-    if (e.isComposing) return;
-    if (e.key === 'Enter') {
-      e.preventDefault();
-      void commit();
-    } else if (e.key === 'Escape') {
-      e.preventDefault();
-      restore();
-    }
-  });
-  input.addEventListener('blur', () => {
-    if (!settled) void commit();
-  });
-
-  input.focus();
-  if (kind === 'file') {
-    const dot = oldName.lastIndexOf('.');
-    if (dot > 0) input.setSelectionRange(0, dot);
-    else input.select();
-  } else {
-    input.select();
-  }
-}
-
-async function deleteTreeItem(itemPath: string, kind: 'file' | 'dir'): Promise<void> {
-  const itemName = basename(itemPath);
-  const choice = await showConfirmDialog({
-    title: kind === 'dir' ? '删除文件夹' : '删除文档',
-    message:
-      kind === 'dir'
-        ? `确定永久删除文件夹「${itemName}」及其中的全部内容吗？此操作无法撤销。`
-        : `确定永久删除文档「${itemName}」吗？此操作无法撤销。`,
-    primaryText: '确认删除',
-    cancelText: '取消',
-    danger: true,
-  });
-  if (choice !== 'primary') return;
-
-  const affected = tabs.filter((tab) =>
-    tab.path ? (kind === 'dir' ? isPathInside(tab.path, itemPath) : isSamePath(tab.path, itemPath)) : false
-  );
-  // 内部删除前先撤销监听，避免把主动删除误报成外部移除
-  await Promise.all(affected.map((tab) => releaseWatch(tab.path)));
-  let deleted = false;
-
-  try {
-    await bridge.deleteItem(itemPath);
-    deleted = true;
-    if (kind === 'dir') {
-      for (const p of [...expandedDirs]) {
-        if (isPathInside(p, itemPath)) expandedDirs.delete(p);
-      }
-      dirCache.clear();
-    } else {
-      dirCache.delete(dirname(itemPath));
-    }
-
-    const toCloseIds: string[] = [];
-    for (const tab of tabs) {
-      if (!tab.path) continue;
-      const hit = kind === 'dir' ? isPathInside(tab.path, itemPath) : isSamePath(tab.path, itemPath);
-      if (!hit) continue;
-      if (!tab.dirty) {
-        toCloseIds.push(tab.id);
-      } else {
-        tab.path = null;
-        tab.externalChange = null;
-      }
-    }
-    for (const id of toCloseIds) {
-      const idx = tabs.findIndex((t) => t.id === id);
-      if (idx !== -1) {
-        void bridge.draftClear(id);
-        tabs.splice(idx, 1);
-      }
-    }
-    if (!tabs.length) {
-      createTab({ title: '未命名.md', content: '' });
-    } else if (!tabs.some((t) => t.id === activeTabId)) {
-      const next = tabs[0];
-      activeTabId = '';
-      activateTab(next.id);
-    } else {
-      renderTabBar();
-      refreshExternalBanner();
-    }
-
-    if (selectedTreePath && isPathInside(selectedTreePath, itemPath)) {
-      selectedTreePath = null;
-      selectedTreeKind = null;
-    }
-    await refreshFileTree();
-    showToast(`已删除 ${itemName}`);
-  } catch (err) {
-    if (!deleted) for (const tab of affected) retainWatch(tab.path);
-    showToast(`删除失败: ${err}`);
-  }
-}
-
+// ---------- 字数与大纲 ----------
 let metaTimer: number | undefined;
 function scheduleMetaRefresh(): void {
   window.clearTimeout(metaTimer);
@@ -2636,468 +1073,6 @@ function renderOutline(): void {
     li.addEventListener('click', () => blueEd.scrollToPos(h.pos));
     ul.appendChild(li);
   }
-}
-
-async function runWorkspaceSearch(): Promise<void> {
-  const q = $<HTMLInputElement>('ws-search-input').value.trim();
-  const list = $('ws-search-results');
-  const meta = $('ws-search-meta');
-  list.innerHTML = '';
-  if (!workspaceDir) {
-    meta.textContent = '请先在「文件」页打开一个文件夹';
-    return;
-  }
-  if (!q) {
-    meta.textContent = '输入关键词检索整个目录';
-    return;
-  }
-  const t0 = performance.now();
-  try {
-    const hits = await bridge.searchWorkspace(workspaceDir, q, 150);
-    const cost = Math.round((performance.now() - t0) * 10) / 10;
-    meta.textContent = `命中 ${hits.length} 处 · ${cost} ms`;
-    if (!hits.length) {
-      list.innerHTML = '<li class="empty-tip">未找到匹配内容</li>';
-      return;
-    }
-    for (const hit of hits) {
-      const li = document.createElement('li');
-      li.className = 'search-hit';
-      li.innerHTML = `
-        <div class="search-hit-file"><span>${hit.relPath}</span><span>:${hit.line}</span></div>
-        <div class="search-hit-line"></div>`;
-      li.querySelector('.search-hit-line')!.textContent = hit.snippet;
-      li.addEventListener('click', async () => {
-        await openFileByPath(hit.path);
-        // 自动定位到该行关键词
-        $<HTMLInputElement>('find-input').value = q;
-        rebuildFindHits(q);
-        jumpFind(1);
-      });
-      list.appendChild(li);
-    }
-  } catch (err) {
-    meta.textContent = `搜索出错: ${err}`;
-  }
-}
-
-// ---------- 页内查找替换 ----------
-function openFindBar(): void {
-  $('findbar').classList.remove('hidden');
-  const inp = $<HTMLInputElement>('find-input');
-  inp.focus();
-  inp.select();
-  if (inp.value) {
-    rebuildFindHits(inp.value);
-    jumpFind(1);
-  }
-}
-
-function closeFindBar(): void {
-  $('findbar').classList.add('hidden');
-  findHits = [];
-  findIdx = -1;
-  blueEd.showFindMatch(null);
-}
-
-function rebuildFindHits(term: string): void {
-  findHits = [];
-  findIdx = -1;
-  const q = term.toLowerCase();
-  if (!q) {
-    $('find-count').textContent = '0/0';
-    blueEd.showFindMatch(null);
-    return;
-  }
-  blueEd.editor.state.doc.descendants((node, pos) => {
-    if (!node.isText || !node.text) return true;
-    const low = node.text.toLowerCase();
-    for (let i = low.indexOf(q); i !== -1; i = low.indexOf(q, i + 1)) {
-      findHits.push({ from: pos + i, to: pos + i + q.length });
-    }
-    return true;
-  });
-  $('find-count').textContent = findHits.length ? `0/${findHits.length}` : '0/0';
-  if (!findHits.length) blueEd.showFindMatch(null);
-}
-
-function jumpFind(step: number): void {
-  const term = $<HTMLInputElement>('find-input').value;
-  if (!term) return;
-  if (!findHits.length) rebuildFindHits(term);
-  if (!findHits.length) return;
-  findIdx = ((findIdx + step) % findHits.length + findHits.length) % findHits.length;
-  blueEd.showFindMatch(findHits[findIdx]);
-  $('find-count').textContent = `${findIdx + 1}/${findHits.length}`;
-}
-
-function replaceCurrentHit(): void {
-  if (findIdx < 0 || findIdx >= findHits.length) return;
-  const rep = $<HTMLInputElement>('replace-input').value;
-  const hit = findHits[findIdx];
-  blueEd.editor.chain().focus().insertContentAt(hit, rep).run();
-  rebuildFindHits($<HTMLInputElement>('find-input').value);
-  jumpFind(1);
-}
-
-function replaceAllHits(): void {
-  const term = $<HTMLInputElement>('find-input').value;
-  const rep = $<HTMLInputElement>('replace-input').value;
-  if (!term) return;
-  rebuildFindHits(term);
-  if (!findHits.length) {
-    showToast('未找到匹配项');
-    return;
-  }
-  const { state, view } = blueEd.editor;
-  const tr = state.tr;
-  for (let i = findHits.length - 1; i >= 0; i--) {
-    tr.insertText(rep, findHits[i].from, findHits[i].to);
-  }
-  view.dispatch(tr);
-  showToast(`已替换 ${findHits.length} 处（可按 Ctrl+Z 撤销）`);
-  rebuildFindHits(term);
-}
-
-// ---------- Ctrl+K 万能命令面板 ----------
-interface CmdEntry {
-  title: string;
-  sub: string;
-  kbd?: string;
-  swatch?: string;
-  preview?: () => void;
-  run: () => void;
-}
-
-let cmdFiltered: CmdEntry[] = [];
-let cmdSel = 0;
-let cmdOriginSnap: AppearanceSnapshot | null = null;
-let cmdPreviewActive = false;
-let cmdExecuted = false;
-
-function syncCmdPreviewAtSelection(): void {
-  const entry = cmdFiltered[cmdSel];
-  if (entry?.preview) {
-    cmdPreviewActive = true;
-    entry.preview();
-  } else if (cmdPreviewActive && cmdOriginSnap) {
-    cmdPreviewActive = false;
-    void restoreAppearanceSnapshot(cmdOriginSnap);
-  }
-}
-
-function updateCmdSelection(nextIdx: number): void {
-  if (!cmdFiltered.length) return;
-  cmdSel = ((nextIdx % cmdFiltered.length) + cmdFiltered.length) % cmdFiltered.length;
-  const items = $('cmd-list').querySelectorAll<HTMLElement>('.cmd-item');
-  items.forEach((el, idx) => {
-    const active = idx === cmdSel;
-    el.classList.toggle('sel', active);
-    if (active) el.scrollIntoView({ block: 'nearest' });
-  });
-  syncCmdPreviewAtSelection();
-}
-
-function collectCommands(): CmdEntry[] {
-  const base: CmdEntry[] = [
-    { title: '一稿多发：公众号 / 知乎 / 掘金', sub: '全内联样式一键复制', kbd: 'Ctrl+Shift+C', run: () => openPublishDialog('wechat') },
-    { title: '小红书 / 朋友圈金句卡片', sub: '2x 高清分享图生成器', run: () => openPublishDialog('card') },
-    { title: '导出 Word 文档 (.docx)', sub: '内置生成，无需安装 Pandoc', run: () => void handleExportDocx() },
-    { title: '导出单文件 HTML', sub: '本地图片内嵌为单文件', run: () => void handleExportHtml() },
-    { title: '导出无页眉页脚 PDF (.pdf)', sub: '离屏静默直出，无需 WPS / Word / Pandoc', run: () => void handleExportPdf() },
-    { title: '打开设置中心', sub: '皮肤、字号、自定义 CSS 与界面偏好', kbd: 'Ctrl+,', run: () => void openSettingsDialog() },
-    {
-      title: '隐藏 / 显示顶部「发布 / 导出」按钮',
-      sub: '隐藏后仍可用 Ctrl+Shift+C 或本面板打开发布台',
-      run: () => {
-        const show = settings.showPublishButton === false;
-        applyShowPublishButton(show);
-        showToast(show ? '已显示顶栏「发布 / 导出」按钮' : '已隐藏顶栏「发布 / 导出」按钮');
-      },
-    },
-    { title: '重置自定义 CSS（恢复默认外观）', sub: '清除外部主题与内联 CSS，防止写坏无法恢复', run: () => resetCustomAppearance() },
-    { title: '中文排版一键修正', sub: '自动加空格/全角标点，支持 Ctrl+Z 撤回', kbd: 'Ctrl+Shift+T', run: () => runCnTypography() },
-    { title: '全文件夹毫秒搜索', sub: 'Rust 原生全文检索整个目录', kbd: 'Ctrl+Shift+F', run: () => { toggleSidebar(true); switchSidebarPane('search'); } },
-    { title: '版本时光机', sub: '查看历史快照与红绿对比', run: () => void openHistoryDialog() },
-    // 暂隐藏 AI 写作副驾命令入口，后续优化后再开放
-    // { title: 'AI 写作副驾', sub: '润色 / 精简 / 翻译 / 起标题（默认离线）', kbd: 'Alt+A', run: () => openAiDiffDialog() },
-    { title: '切换左右分屏对照', sub: '实时 Markdown 源码或阅读预览', kbd: 'Ctrl+\\', run: () => toggleSplitPane() },
-    { title: '切换源码视图', sub: '所见即所得 ↔ 纯净源码', kbd: 'Ctrl+/', run: () => toggleSourceMode() },
-    { title: '切换专注模式', sub: '高亮当前段落，其余柔化淡出', run: () => setFocusMode(!focusMode) },
-    { title: '切换打字机模式', sub: '当前输入行保持屏幕居中', run: () => setTypewriterMode(!typewriterMode) },
-    { title: '放大正文字号', sub: '也可按住 Ctrl 向上滚动鼠标滚轮', kbd: 'Ctrl++', run: () => stepEditorFontSize(1) },
-    { title: '缩小正文字号', sub: '也可按住 Ctrl 向下滚动鼠标滚轮', kbd: 'Ctrl+-', run: () => stepEditorFontSize(-1) },
-    { title: '重置正文字号为默认', sub: '恢复默认 15.5 px 阅读字号', kbd: 'Ctrl+0', run: () => resetEditorFontSize() },
-    { title: '切换正文全宽 / 标准版心', sub: '看宽表格或大屏阅读时铺满可用宽度', run: () => toggleEditorFullWidth() },
-    { title: '重置侧栏与正文宽度', sub: '侧栏 248 px · 正文 780 px · 退出全宽', run: () => resetSidebarAndEditorWidths() },
-    { title: '检查在线更新', sub: '点击底部版本号也可随时检查', run: () => void openUpdateDialog(true) },
-    { title: '使用说明与快捷键速查 (F1)', sub: '4 类核心功能大白话说明，关键词秒查', kbd: 'F1', run: () => openHelpDialog() },
-    { title: '复制选区为 Markdown', sub: '输出选区的精确 Markdown 源码', kbd: 'Ctrl+Alt+C', run: () => void copySelectionAsMarkdown() },
-    {
-      title: '一键切换浅色 / 深色',
-      sub: `当前偏好：${getSkinMeta(currentLightSkin).name} ↔ ${getSkinMeta(currentDarkSkin).name}`,
-      kbd: 'Ctrl+Shift+D',
-      run: () => toggleLightDarkSkin(),
-    },
-    {
-      title: '切换跟随系统明暗',
-      sub: currentThemeMode === 'system' ? '当前已开启跟随系统，点击切为固定模式' : '开启后随系统深浅外观自动切换皮肤',
-      run: () => {
-        if (currentThemeMode === 'system') {
-          const tone = getSkinMeta(document.documentElement.dataset.skin || settings.skin).tone;
-          setThemeMode(tone);
-          showToast('已取消跟随系统，保持当前皮肤');
-        } else {
-          setThemeMode('system');
-          showToast('已开启跟随系统深浅色自动切换');
-        }
-      },
-    },
-  ];
-
-  // 追加 6 套新版内置皮肤（支持悬停 / 键盘实时预览）
-  for (const s of SKINS) {
-    base.push({
-      title: `皮肤：${s.name}（${s.enName}）`,
-      sub: `${s.tone === 'dark' ? '深色' : '浅色'} · ${s.desc}`,
-      swatch: `linear-gradient(135deg, ${s.preview.bg} 50%, ${s.preview.accent} 50%)`,
-      preview: () => previewBuiltInSkin(s.id),
-      run: () => applySkin(s.id),
-    });
-  }
-
-  // 追加已加载的外部自定义主题
-  for (const theme of customThemes) {
-    base.push({
-      title: `自定义主题：${theme.name}`,
-      sub: `外部 CSS 主题 (${theme.id}.css)`,
-      swatch: 'var(--ui-accent)',
-      preview: () => void previewCustomTheme(theme.id),
-      run: () => void activateCustomTheme(theme.id),
-    });
-  }
-
-  // 追加当前文档标题快速跳转
-  for (const h of blueEd.getHeadings()) {
-    base.push({
-      title: `跳转到：${h.text}`,
-      sub: `大纲 H${h.level}`,
-      run: () => blueEd.scrollToPos(h.pos),
-    });
-  }
-
-  // 追加当前工作区文件快速打开
-  for (const f of workspaceFilesFlat) {
-    base.push({
-      title: `打开文件：${f.name}`,
-      sub: f.path,
-      run: () => void openFileByPath(f.path),
-    });
-  }
-
-  return base;
-}
-
-function openCmdPalette(initialQuery = ''): void {
-  closeSkinPopoverFn?.();
-  closeTreeContextMenu();
-  const dlg = $<HTMLDialogElement>('cmd-dialog');
-  const inp = $<HTMLInputElement>('cmd-input');
-  cmdOriginSnap = captureAppearanceSnapshot();
-  cmdPreviewActive = false;
-  cmdExecuted = false;
-  inp.value = initialQuery;
-  cmdSel = 0;
-  renderCmdList(initialQuery);
-  dlg.showModal();
-  inp.focus();
-}
-
-function renderCmdList(query: string): void {
-  const all = collectCommands();
-  const q = query.trim().toLowerCase();
-  cmdFiltered = q
-    ? all.filter((c) => c.title.toLowerCase().includes(q) || c.sub.toLowerCase().includes(q))
-    : all.slice(0, 32);
-  cmdSel = Math.min(cmdSel, Math.max(0, cmdFiltered.length - 1));
-
-  const ul = $('cmd-list');
-  ul.innerHTML = '';
-  if (!cmdFiltered.length) {
-    ul.innerHTML = '<li class="empty-tip">无匹配命令或文件</li>';
-    if (cmdPreviewActive && cmdOriginSnap) {
-      cmdPreviewActive = false;
-      void restoreAppearanceSnapshot(cmdOriginSnap);
-    }
-    return;
-  }
-  cmdFiltered.forEach((c, idx) => {
-    const li = document.createElement('li');
-    li.className = `cmd-item${idx === cmdSel ? ' sel' : ''}`;
-    const main = document.createElement('span');
-    main.className = 'cmd-item-main';
-    main.style.flex = '1';
-
-    const titleRow = document.createElement('span');
-    titleRow.className = 'cmd-item-title';
-    titleRow.style.display = 'inline-flex';
-    titleRow.style.alignItems = 'center';
-    titleRow.style.gap = '7px';
-    if (c.swatch) {
-      const dot = document.createElement('span');
-      dot.style.cssText = `display:inline-block;width:11px;height:11px;border-radius:50%;border:1px solid var(--ui-border2);flex-shrink:0;background:${c.swatch}`;
-      titleRow.appendChild(dot);
-    }
-    const titleTxt = document.createElement('span');
-    titleTxt.textContent = c.title;
-    titleRow.appendChild(titleTxt);
-
-    const sub = document.createElement('span');
-    sub.className = 'cmd-item-sub';
-    sub.textContent = c.sub;
-    main.append(titleRow, sub);
-    li.appendChild(main);
-
-    if (c.kbd) {
-      const kbd = document.createElement('span');
-      kbd.className = 'cmd-item-kbd';
-      kbd.textContent = c.kbd;
-      li.appendChild(kbd);
-    }
-
-    li.addEventListener('mouseenter', () => {
-      if (cmdSel !== idx) updateCmdSelection(idx);
-    });
-    li.addEventListener('click', () => {
-      cmdExecuted = true;
-      $<HTMLDialogElement>('cmd-dialog').close();
-      c.run();
-    });
-    ul.appendChild(li);
-  });
-
-  syncCmdPreviewAtSelection();
-}
-
-// ---------- AI 写作副驾（可选、默认关闭、红绿 Diff 审阅） ----------
-const AI_PROMPTS: Record<string, string> = {
-  polish: '你是资深中文编辑。请润色以下文字，使其更流畅、精准、有表现力，保留原意和格式，直接输出改写后的文本，不要额外解释。',
-  concise: '请精简以下文字，去除冗余与套话，保留核心信息，直接输出精简后的文本。',
-  titles: '请根据以下内容构思 5 个有吸引力的中文标题，每行一个，简洁有力。',
-  en: 'Translate the following text into natural, idiomatic English. Output only the translation.',
-  zh: '请将以下内容翻译为自然流畅的中文，直接输出译文。',
-};
-
-function openAiSettingsDialog(): void {
-  const dlg = $<HTMLDialogElement>('ai-dialog');
-  $('ai-config-view').classList.remove('hidden');
-  $('ai-diff-view').classList.add('hidden');
-  $<HTMLInputElement>('ai-endpoint').value = settings.ai?.endpoint || 'http://127.0.0.1:11434/v1';
-  $<HTMLInputElement>('ai-key').value = settings.ai?.apiKey || '';
-  $<HTMLInputElement>('ai-model').value = settings.ai?.model || 'qwen2.5:7b';
-  dlg.showModal();
-}
-
-function openAiDiffDialog(seedText?: string): void {
-  if (!settings.ai?.endpoint || !settings.ai?.model) {
-    openAiSettingsDialog();
-    showToast('请先配置本地 Ollama 或自有 API 接口');
-    return;
-  }
-  const { from, to, empty } = blueEd.editor.state.selection;
-  const text = (seedText ?? (!empty ? blueEd.editor.state.doc.textBetween(from, to, '\n') : '')).trim();
-  if (!text) {
-    showToast('请先选中需要 AI 辅助处理的段落');
-    return;
-  }
-  aiSelectionRange = { from, to };
-  aiOriginalText = text;
-  aiResultText = '';
-
-  const dlg = $<HTMLDialogElement>('ai-dialog');
-  $('ai-config-view').classList.add('hidden');
-  $('ai-diff-view').classList.remove('hidden');
-  $('ai-status').textContent = `已选中 ${text.length} 字 · 接口：${settings.ai.model}`;
-  $('ai-diff-box').innerHTML = `<div class="dl same">${text.replace(/</g, '&lt;')}</div>`;
-  $<HTMLButtonElement>('btn-ai-accept').disabled = true;
-  dlg.showModal();
-}
-
-async function runAiGenerate(): Promise<void> {
-  if (!settings.ai?.endpoint || !settings.ai?.model) return;
-  const task = $<HTMLSelectElement>('ai-task').value;
-  const status = $('ai-status');
-  const acceptBtn = $<HTMLButtonElement>('btn-ai-accept');
-  status.textContent = '正在请求你配置的模型生成建议…';
-  acceptBtn.disabled = true;
-  try {
-    const out = await bridge.aiComplete(
-      settings.ai.endpoint,
-      settings.ai.apiKey || '',
-      settings.ai.model,
-      AI_PROMPTS[task] || AI_PROMPTS.polish,
-      aiOriginalText
-    );
-    aiResultText = out;
-    renderDiffHtml($('ai-diff-box'), aiOriginalText, aiResultText);
-    status.textContent = '生成完成，审阅红绿对比后可一键接受（接受后支持 Ctrl+Z 撤回）';
-    acceptBtn.disabled = false;
-  } catch (err) {
-    status.textContent = `生成失败：${err}`;
-  }
-}
-
-// ---------- 设置中心 ----------
-type SettingsTab = 'appearance' | 'writing' | 'about';
-
-function switchSettingsTab(name: SettingsTab): void {
-  document.querySelectorAll<HTMLElement>('.settab').forEach((btn) => {
-    const active = btn.dataset.set === name;
-    btn.classList.toggle('active', active);
-    btn.setAttribute('aria-selected', String(active));
-  });
-  $('set-pane-appearance').classList.toggle('hidden', name !== 'appearance');
-  $('set-pane-writing').classList.toggle('hidden', name !== 'writing');
-  $('set-pane-about').classList.toggle('hidden', name !== 'about');
-}
-
-function syncSettingsDialog(): void {
-  syncSkinUi();
-  $<HTMLInputElement>('set-font-size').value = String(editorFontSize);
-  $('set-font-size-val').textContent = `${formatFontSizeLabel(editorFontSize)} px`;
-  document.querySelectorAll<HTMLElement>('[data-set-lh]').forEach((btn) => {
-    btn.classList.toggle('active', Math.abs(Number(btn.dataset.setLh) - editorLineHeight) < 0.005);
-  });
-  const fullWidth = document.body.classList.contains('editor-full-width');
-  $<HTMLInputElement>('set-editor-width').value = String(editorWidth);
-  $<HTMLInputElement>('set-editor-width').disabled = fullWidth;
-  $('set-editor-width-val').textContent = fullWidth ? '全宽' : `${editorWidth} px`;
-  $<HTMLInputElement>('set-editor-full-width').checked = fullWidth;
-  renderSettingsThemeOptions();
-  $<HTMLTextAreaElement>('set-custom-css').value = settings.customCss || '';
-  setCssStatus(evaluateCustomCssStatus(settings.customCss || ''));
-  $<HTMLInputElement>('set-show-publish').checked = settings.showPublishButton !== false;
-  $<HTMLInputElement>('set-focus-mode').checked = focusMode;
-  $<HTMLInputElement>('set-typewriter-mode').checked = typewriterMode;
-  $<HTMLInputElement>('set-sidebar').checked = !$('sidebar').classList.contains('hidden');
-  $<HTMLInputElement>('set-auto-update').checked = settings.autoCheckUpdate !== false;
-  $('set-version').textContent = currentAppVersion ? fmtVer(currentAppVersion) : '—';
-}
-
-async function openSettingsDialog(tab: SettingsTab = 'appearance'): Promise<void> {
-  switchSettingsTab(tab);
-  syncSettingsDialog();
-  const dlg = $<HTMLDialogElement>('settings-dialog');
-  if (!dlg.open) dlg.showModal();
-  if (!currentAppVersion) {
-    currentAppVersion = await bridge.getAppVersion();
-    $('set-version').textContent = fmtVer(currentAppVersion);
-  }
-}
-
-async function refreshThemesAndToast(): Promise<void> {
-  await refreshCustomThemes();
-  showToast(customThemes.length ? `已加载 ${customThemes.length} 个自定义主题` : '暂无自定义主题');
 }
 
 // ---------- 其他高频动作 ----------
@@ -3141,11 +1116,15 @@ function bindEvents(): void {
   bindWidthResizers();
   bindWidthPopover();
   bindSkinControls();
+  bindCustomCssControls();
   bindPublishDialogEvents();
   bindHistoryDialogEvents();
   bindUpdateDialogEvents();
   bindHelpDialogEvents();
   bindExternalChangeBanner();
+  bindFileTreeEvents();
+  bindFindAndCmdEvents();
+  bindSettingsDialogEvents();
 
   // 对话框关闭按钮与 closedby 低版本兼容兜底
   document.querySelectorAll<HTMLElement>('[data-close-dialog]').forEach((btn) => {
@@ -3182,262 +1161,13 @@ function bindEvents(): void {
   $('btn-help').addEventListener('click', openHelpDialog);
   $('btn-version').addEventListener('click', () => void openUpdateDialog(true));
 
-  // 设置中心：3 个 Tab 与全部控件
-  document.querySelectorAll<HTMLElement>('.settab').forEach((btn) => {
-    btn.addEventListener('click', () => switchSettingsTab(btn.dataset.set as SettingsTab));
-  });
-  document.querySelectorAll<HTMLElement>('.skin-card').forEach((btn) => {
-    btn.addEventListener('click', () => applySkin(btn.dataset.skinCard as SkinId));
-  });
-  $<HTMLInputElement>('set-theme-follow-system').addEventListener('change', (e) => {
-    const on = (e.target as HTMLInputElement).checked;
-    if (on) {
-      setThemeMode('system');
-    } else {
-      const tone = getSkinMeta(document.documentElement.dataset.skin || settings.skin).tone;
-      setThemeMode(tone);
-    }
-  });
-  $<HTMLSelectElement>('set-light-skin').addEventListener('change', (e) => {
-    const next = normalizeLightSkin((e.target as HTMLSelectElement).value);
-    currentLightSkin = next;
-    settings.lightSkin = next;
-    void bridge.settingsSet({ lightSkin: next });
-    if (currentThemeMode === 'light' || (currentThemeMode === 'system' && getSystemTone() === 'light')) {
-      applySkin(next, { persist: true, clearCustom: true, preserveMode: true });
-    }
-  });
-  $<HTMLSelectElement>('set-dark-skin').addEventListener('change', (e) => {
-    const next = normalizeDarkSkin((e.target as HTMLSelectElement).value);
-    currentDarkSkin = next;
-    settings.darkSkin = next;
-    void bridge.settingsSet({ darkSkin: next });
-    if (currentThemeMode === 'dark' || (currentThemeMode === 'system' && getSystemTone() === 'dark')) {
-      applySkin(next, { persist: true, clearCustom: true, preserveMode: true });
-    }
-  });
-  $<HTMLInputElement>('set-font-size').addEventListener('input', (e) => {
-    applyEditorFontSize(Number((e.target as HTMLInputElement).value), { toast: false });
-  });
-  $('btn-font-size-reset').addEventListener('click', resetEditorFontSize);
-  document.querySelectorAll<HTMLElement>('[data-set-lh]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      applyEditorLineHeight(Number(btn.dataset.setLh), { persist: true, toast: false });
-    });
-  });
-  $<HTMLInputElement>('set-editor-width').addEventListener('input', (e) => {
-    applyEditorWidth(Number((e.target as HTMLInputElement).value), { persist: false });
-  });
-  $<HTMLInputElement>('set-editor-width').addEventListener('change', (e) => {
-    applyEditorWidth(Number((e.target as HTMLInputElement).value));
-  });
-  $('btn-editor-width-reset').addEventListener('click', () => {
-    applyEditorWidth(DEFAULT_EDITOR_WIDTH, { fullWidth: false });
-    showToast(`正文版心已重置为 ${DEFAULT_EDITOR_WIDTH} px`);
-  });
-  $<HTMLInputElement>('set-editor-full-width').addEventListener('change', (e) => {
-    const on = (e.target as HTMLInputElement).checked;
-    applyEditorWidth(editorWidth, { fullWidth: on });
-    showToast(on ? '正文已铺满全宽' : `已恢复自定义版心（${editorWidth} px）`);
-  });
-  $<HTMLSelectElement>('set-theme-select').addEventListener('change', (e) => {
-    const id = (e.target as HTMLSelectElement).value;
-    if (id) void activateCustomTheme(id);
-    else clearCustomTheme();
-  });
-  $('btn-theme-import').addEventListener('click', async () => {
-    try {
-      const meta = await bridge.themesImport();
-      if (!meta) return;
-      await refreshCustomThemes();
-      await activateCustomTheme(meta.id);
-      showToast(`已导入主题：${meta.name}`);
-    } catch (err) {
-      showToast(`导入主题失败：${err}`);
-    }
-  });
-  $('btn-theme-template').addEventListener('click', async () => {
-    try {
-      const meta = await bridge.themesCreateTemplate();
-      await refreshCustomThemes();
-      await activateCustomTheme(meta.id);
-      showToast(`示例主题已就绪：${meta.name}`);
-    } catch (err) {
-      showToast(`创建示例主题失败：${err}`);
-    }
-  });
-  $('btn-theme-open').addEventListener('click', async () => {
-    const dir = await bridge.themesOpenDir();
-    showToast(dir);
-  });
-  $('btn-theme-refresh').addEventListener('click', () => void refreshThemesAndToast());
-  document.querySelectorAll<HTMLElement>('.css-snippets [data-css-snippet]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const key = btn.dataset.cssSnippet || '';
-      const snippet = CSS_SNIPPETS[key];
-      if (!snippet) return;
-      const ta = $<HTMLTextAreaElement>('set-custom-css');
-      const prev = ta.value.trimEnd();
-      ta.value = prev ? `${prev}\n\n${snippet}\n` : `${snippet}\n`;
-      if (customCssTimer !== null) {
-        window.clearTimeout(customCssTimer);
-        customCssTimer = null;
-      }
-      applyCustomCss(ta.value);
-      ta.focus();
-      ta.scrollTop = ta.scrollHeight;
-      showToast('已追加 CSS 片段并生效');
-    });
-  });
-  $<HTMLTextAreaElement>('set-custom-css').addEventListener('input', (e) => {
-    const css = (e.target as HTMLTextAreaElement).value;
-    if (customCssTimer !== null) window.clearTimeout(customCssTimer);
-    customCssTimer = window.setTimeout(() => {
-      customCssTimer = null;
-      applyCustomCss(css);
-    }, 220);
-  });
-  $('btn-custom-css-sample').addEventListener('click', () => {
-    const ta = $<HTMLTextAreaElement>('set-custom-css');
-    if (ta.value.trim()) {
-      showToast('当前已有自定义 CSS，请先清空后再填入示例');
-      return;
-    }
-    if (customCssTimer !== null) window.clearTimeout(customCssTimer);
-    customCssTimer = null;
-    ta.value = SAMPLE_CUSTOM_CSS;
-    applyCustomCss(SAMPLE_CUSTOM_CSS);
-  });
-  $('btn-custom-css-clear').addEventListener('click', () => {
-    if (customCssTimer !== null) window.clearTimeout(customCssTimer);
-    customCssTimer = null;
-    $<HTMLTextAreaElement>('set-custom-css').value = '';
-    applyCustomCss('');
-    setCssStatus({ level: 'ok', message: '' });
-    showToast('已清空附加自定义 CSS');
-  });
-  $<HTMLInputElement>('set-show-publish').addEventListener('change', (e) => {
-    const show = (e.target as HTMLInputElement).checked;
-    applyShowPublishButton(show);
-    showToast(show ? '已显示顶栏「发布 / 导出」按钮' : '已隐藏顶栏「发布 / 导出」按钮');
-  });
-  $<HTMLInputElement>('set-focus-mode').addEventListener('change', (e) =>
-    setFocusMode((e.target as HTMLInputElement).checked)
-  );
-  $<HTMLInputElement>('set-typewriter-mode').addEventListener('change', (e) =>
-    setTypewriterMode((e.target as HTMLInputElement).checked)
-  );
-  $<HTMLInputElement>('set-sidebar').addEventListener('change', (e) =>
-    toggleSidebar((e.target as HTMLInputElement).checked)
-  );
-  $<HTMLInputElement>('set-auto-update').addEventListener('change', (e) => {
-    const on = (e.target as HTMLInputElement).checked;
-    settings.autoCheckUpdate = on;
-    $<HTMLInputElement>('upd-auto-check').checked = on;
-    void bridge.settingsSet({ autoCheckUpdate: on });
-  });
-  $('btn-check-update').addEventListener('click', () => {
-    $<HTMLDialogElement>('settings-dialog').close();
-    void openUpdateDialog(true);
-  });
-  $('btn-about-open-themes').addEventListener('click', async () => {
-    const dir = await bridge.themesOpenDir();
-    showToast(dir);
-  });
-  $('btn-about-github-star').addEventListener('click', () => {
-    void bridge.openExternal('https://github.com/betterblueblue/blue-editor');
-  });
-  $('btn-about-github-issue').addEventListener('click', () => {
-    void bridge.openExternal('https://github.com/betterblueblue/blue-editor/issues');
-  });
-
   $('btn-open-file').addEventListener('click', () => void pickAndOpenFile());
   $('btn-open-folder').addEventListener('click', () => void pickAndOpenFolder());
-  $('btn-new-file').addEventListener('click', async () => {
-    if (!workspaceDir) {
-      createTab({ title: '未命名.md', content: '' });
-      return;
-    }
-    const targetDir = getNewItemTargetDir() || workspaceDir;
-    await startInlineTreeCreate('file', targetDir);
-  });
-  $('btn-new-folder').addEventListener('click', async () => {
-    if (!workspaceDir) {
-      showToast('请先打开一个本地文件夹，再新建子文件夹');
-      return;
-    }
-    const targetDir = getNewItemTargetDir() || workspaceDir;
-    await startInlineTreeCreate('dir', targetDir);
-  });
-
-  // 侧栏文件树空白处右键菜单 + 右键菜单动作绑定
-  const fileTreeEl = $('file-tree');
-  const paneFilesEl = $('pane-files');
-  paneFilesEl.addEventListener('contextmenu', (e) => {
-    if ((e.target as HTMLElement | null)?.closest('#file-tree li[data-path], .pane-head')) return;
-    if (!workspaceDir) return;
-    e.preventDefault();
-    openTreeContextMenu(e.clientX, e.clientY, workspaceDir, null, null);
-  });
-  paneFilesEl.addEventListener('scroll', closeTreeContextMenu);
-
-  const treeCtxMenu = $('tree-context-menu');
-  treeCtxMenu.querySelectorAll<HTMLElement>('[data-tree-act]').forEach((btn) => {
-    btn.addEventListener('click', async () => {
-      const act = btn.dataset.treeAct;
-      const targetDir = treeMenuTargetDir || workspaceDir || '';
-      const itemPath = treeMenuItemPath;
-      const itemKind = treeMenuItemKind;
-      closeTreeContextMenu();
-      if (act === 'new-file') {
-        if (targetDir) await startInlineTreeCreate('file', targetDir);
-      } else if (act === 'new-dir') {
-        if (targetDir) await startInlineTreeCreate('dir', targetDir);
-      } else if (act === 'rename') {
-        if (itemPath && itemKind) startInlineTreeRename(itemPath, itemKind);
-      } else if (act === 'reveal') {
-        const revealTarget = itemPath || targetDir;
-        if (!revealTarget) return;
-        if (!isTauri()) {
-          showToast('浏览器预览模式不支持打开系统文件夹');
-          return;
-        }
-        try {
-          await bridge.revealItemInDir(revealTarget);
-        } catch (err) {
-          showToast(`打开系统文件夹失败: ${err}`);
-        }
-      } else if (act === 'delete') {
-        if (itemPath && itemKind) await deleteTreeItem(itemPath, itemKind);
-      }
-    });
-  });
-
-  document.addEventListener('click', (e) => {
-    if (treeCtxMenu.classList.contains('hidden')) return;
-    if (!treeCtxMenu.contains(e.target as Node)) closeTreeContextMenu();
-  });
-  window.addEventListener('blur', closeTreeContextMenu);
-  fileTreeEl.addEventListener('keydown', (e) => {
-    if ((e.target as HTMLElement | null)?.closest('.tree-inline-input')) return;
-    if (!selectedTreePath || !selectedTreeKind) return;
-    if (e.key === 'F2') {
-      e.preventDefault();
-      e.stopPropagation();
-      startInlineTreeRename(selectedTreePath, selectedTreeKind);
-    } else if (e.key === 'Delete') {
-      e.preventDefault();
-      e.stopPropagation();
-      void deleteTreeItem(selectedTreePath, selectedTreeKind);
-    }
-  });
 
   document.querySelectorAll<HTMLElement>('.stab').forEach((btn) => {
-    btn.addEventListener('click', () => switchSidebarPane(btn.dataset.pane as 'files' | 'outline' | 'search'));
-  });
-
-  $<HTMLInputElement>('ws-search-input').addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') void runWorkspaceSearch();
+    btn.addEventListener('click', () =>
+      switchSidebarPane(btn.dataset.pane as 'files' | 'outline' | 'search')
+    );
   });
 
   $<HTMLTextAreaElement>('source-editor').addEventListener('input', () => {
@@ -3493,83 +1223,6 @@ function bindEvents(): void {
   $('btn-focus').addEventListener('click', () => setFocusMode(!focusMode));
   $('btn-typewriter').addEventListener('click', () => setTypewriterMode(!typewriterMode));
   $('btn-history').addEventListener('click', () => void openHistoryDialog());
-  // 暂隐藏 AI 副驾按钮入口，后续优化后再开放
-  // $('btn-ai-settings').addEventListener('click', openAiSettingsDialog);
-
-  // 页内查找
-  $<HTMLInputElement>('find-input').addEventListener('input', (e) => {
-    rebuildFindHits((e.target as HTMLInputElement).value);
-    jumpFind(1);
-  });
-  $<HTMLInputElement>('find-input').addEventListener('keydown', (e) => {
-    if (e.isComposing) return;
-    if (e.key === 'Enter') {
-      e.preventDefault();
-      jumpFind(e.shiftKey ? -1 : 1);
-    }
-    if (e.key === 'Escape') closeFindBar();
-  });
-  $('find-prev').addEventListener('click', () => jumpFind(-1));
-  $('find-next').addEventListener('click', () => jumpFind(1));
-  $('replace-one').addEventListener('click', replaceCurrentHit);
-  $('replace-all').addEventListener('click', replaceAllHits);
-  $('find-close').addEventListener('click', closeFindBar);
-
-  // 命令面板键盘导航与关闭自动还原预览
-  const cmdDlg = $<HTMLDialogElement>('cmd-dialog');
-  const cmdInput = $<HTMLInputElement>('cmd-input');
-  cmdDlg.addEventListener('close', () => {
-    if (!cmdExecuted && cmdPreviewActive && cmdOriginSnap) {
-      void restoreAppearanceSnapshot(cmdOriginSnap);
-    }
-    cmdPreviewActive = false;
-    cmdExecuted = false;
-    cmdOriginSnap = null;
-  });
-  cmdInput.addEventListener('input', () => {
-    cmdSel = 0;
-    renderCmdList(cmdInput.value);
-  });
-  cmdInput.addEventListener('keydown', (e) => {
-    if (e.key === 'ArrowDown') {
-      e.preventDefault();
-      updateCmdSelection(cmdSel + 1);
-    } else if (e.key === 'ArrowUp') {
-      e.preventDefault();
-      updateCmdSelection(cmdSel - 1);
-    } else if (e.key === 'Enter' && !e.isComposing) {
-      e.preventDefault();
-      const target = cmdFiltered[cmdSel];
-      if (target) {
-        cmdExecuted = true;
-        cmdDlg.close();
-        target.run();
-      }
-    } else if (e.key === 'Escape' && !e.isComposing) {
-      e.preventDefault();
-      cmdDlg.close();
-    }
-  });
-
-  // AI 副驾操作
-  $('btn-ai-save').addEventListener('click', async () => {
-    const endpoint = $<HTMLInputElement>('ai-endpoint').value.trim();
-    const apiKey = $<HTMLInputElement>('ai-key').value.trim();
-    const model = $<HTMLInputElement>('ai-model').value.trim();
-    settings.ai = { endpoint, apiKey, model };
-    await bridge.settingsSet({ ai: settings.ai });
-    $<HTMLDialogElement>('ai-dialog').close();
-    showToast('AI 副驾配置已保存到本机');
-  });
-  $('btn-ai-to-cfg').addEventListener('click', openAiSettingsDialog);
-  $('btn-ai-run').addEventListener('click', () => void runAiGenerate());
-  $('btn-ai-accept').addEventListener('click', () => {
-    if (!aiSelectionRange || !aiResultText) return;
-    blueEd.editor.chain().focus().insertContentAt(aiSelectionRange, aiResultText).run();
-    $<HTMLDialogElement>('ai-dialog').close();
-    showToast('已应用 AI 建议（可按 Ctrl+Z 撤销）');
-  });
-
   // Ctrl/Cmd + 鼠标滚轮调节文档显示字号（拦截 WebView2 默认整页缩放）
   window.addEventListener(
     'wheel',
@@ -3605,10 +1258,14 @@ function bindEvents(): void {
     { passive: false }
   );
 
-  // 关闭窗口前立即刷盘防抖中的字号与行距设置
-  window.addEventListener('beforeunload', () => {
+  // 关闭窗口前立即刷盘防抖中的字号与行距设置，并提示未处理文档
+  window.addEventListener('beforeunload', (e) => {
     flushEditorFontSizeSave();
     flushEditorLineHeightSave();
+    if (tabs.some((t) => t.dirty || t.missingOnDisk)) {
+      e.preventDefault();
+      e.returnValue = '';
+    }
   });
 
   // 全局快捷键
@@ -3685,12 +1342,13 @@ function bindEvents(): void {
       !document.activeElement?.closest('.ProseMirror, input, textarea, select, [contenteditable="true"]') &&
       !$('sidebar').classList.contains('hidden') &&
       !$('pane-files').classList.contains('hidden') &&
-      selectedTreePath &&
-      selectedTreeKind
+      getSelectedTree().path &&
+      getSelectedTree().kind
     ) {
       e.preventDefault();
-      if (e.key === 'F2') startInlineTreeRename(selectedTreePath, selectedTreeKind);
-      else void deleteTreeItem(selectedTreePath, selectedTreeKind);
+      const selected = getSelectedTree();
+      if (e.key === 'F2') startInlineTreeRename(selected.path!, selected.kind!);
+      else void deleteTreeItem(selected.path!, selected.kind!);
     } else if (mod && e.shiftKey && e.key.toLowerCase() === 'c') {
       e.preventDefault();
       openPublishDialog('wechat');
@@ -3698,16 +1356,9 @@ function bindEvents(): void {
       e.preventDefault();
       void copySelectionAsMarkdown();
     }
-    /* 暂隐藏 AI 快捷键入口
-    else if (e.altKey && e.key.toLowerCase() === 'a') {
-      e.preventDefault();
-      openAiDiffDialog();
-    }
-    */
   });
 }
 
-// ---------- 启动引导 ----------
 async function bootstrap(): Promise<void> {
   applyPlatformClasses();
   bindEvents();
@@ -3722,30 +1373,8 @@ async function bootstrap(): Promise<void> {
   }
 
   settings = await bridge.settingsGet();
-  const migratedSkin = migrateSkinId(settings.skin);
-  currentLightSkin = normalizeLightSkin(settings.lightSkin);
-  currentDarkSkin = normalizeDarkSkin(settings.darkSkin);
-  currentThemeMode =
-    settings.themeMode === 'system' || settings.themeMode === 'light' || settings.themeMode === 'dark'
-      ? settings.themeMode
-      : getSkinMeta(migratedSkin).tone;
-  const initialSkin =
-    currentThemeMode === 'system'
-      ? getSystemTone() === 'dark'
-        ? currentDarkSkin
-        : currentLightSkin
-      : migratedSkin;
+  await bootstrapAppearance();
 
-  await refreshCustomThemes();
-  applySkin(initialSkin, { persist: false, clearCustom: false, preserveMode: true });
-  applyShowPublishButton(settings.showPublishButton !== false, false);
-  applyCustomCss(settings.customCss || '', false);
-  if (settings.customThemeId) {
-    const ok = await activateCustomTheme(settings.customThemeId, false);
-    if (!ok) void bridge.settingsSet({ customThemeId: '' });
-  }
-  // 主题恢复完成后再兜底同步一次，覆盖外部主题与内联 CSS 的组合结果
-  scheduleSyncWindowChrome();
   if (settings.sidebar === false) toggleSidebar(false);
   if (settings.focusMode) setFocusMode(true);
   if (settings.typewriterMode) setTypewriterMode(true);
@@ -3781,7 +1410,7 @@ async function bootstrap(): Promise<void> {
       await openFileByPath(f);
     }
   } else {
-    createTab({ title: '欢迎体验 v1.0.md', content: WELCOME_MD, dirty: false });
+    createTab({ title: '欢迎体验.md', content: WELCOME_MD, dirty: false });
     if (settings.recentDir) {
       void setWorkspaceDir(settings.recentDir);
     } else {
@@ -3791,7 +1420,7 @@ async function bootstrap(): Promise<void> {
 
   // 底部版本号显示当前版本；启动 3 秒后纯后台静默检查更新（绝不自动弹窗打断写作）
   void bridge.getAppVersion().then((v) => {
-    currentAppVersion = v;
+    setCachedAppVersion(v);
     const label = fmtVer(v);
     $('btn-version').textContent = label;
     $('btn-version').title = `当前版本 ${label} · 点击检查在线更新`;

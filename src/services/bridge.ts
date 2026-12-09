@@ -92,11 +92,6 @@ export interface AppSettings {
   /** 用户选择跳过的版本号，启动时不再打扰 */
   skipUpdateVersion?: string;
   recentDir?: string;
-  ai?: {
-    endpoint: string;
-    apiKey: string;
-    model: string;
-  };
 }
 
 export const isTauri = (): boolean =>
@@ -553,7 +548,7 @@ export const bridge = {
 
   /** 当前应用版本（来自 Rust Cargo.toml） */
   async getAppVersion(): Promise<string> {
-    if (!isTauri()) return '1.2.0';
+    if (!isTauri()) return '1.2.1';
     return invoke<string>('get_app_version');
   },
 
@@ -578,35 +573,4 @@ export const bridge = {
     return invoke<string>('download_and_launch_installer', { url, fileName });
   },
 
-  async aiComplete(
-    endpoint: string,
-    apiKey: string,
-    model: string,
-    systemPrompt: string,
-    userText: string
-  ): Promise<string> {
-    if (!isTauri()) {
-      const base = endpoint.trim().replace(/\/+$/, '');
-      const url = base.endsWith('/chat/completions') ? base : `${base}/chat/completions`;
-      const res = await fetch(url, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(apiKey.trim() ? { Authorization: `Bearer ${apiKey.trim()}` } : {}),
-        },
-        body: JSON.stringify({
-          model,
-          temperature: 0.4,
-          messages: [
-            { role: 'system', content: systemPrompt },
-            { role: 'user', content: userText },
-          ],
-        }),
-      });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = await res.json();
-      return data?.choices?.[0]?.message?.content?.trim() || '';
-    }
-    return invoke<string>('ai_complete', { endpoint, apiKey, model, systemPrompt, userText });
-  },
 };

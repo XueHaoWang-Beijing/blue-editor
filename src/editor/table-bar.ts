@@ -184,7 +184,7 @@ export class BubbleToolbarController {
   constructor(
     barEl: HTMLElement,
     editor: Editor,
-    callbacks: { onAi: (text: string) => void; onCard: (text: string) => void }
+    callbacks: { onCard: (text: string) => void }
   ) {
     this.el = barEl;
     this.editor = editor;
@@ -315,8 +315,6 @@ export class BubbleToolbarController {
     };
     document.addEventListener('mousedown', this.onDocMouseDown);
 
-    // 保留 callbacks.onAi 参数签名兼容外部调用
-    void callbacks.onAi;
   }
 
   private syncActiveStates(): void {

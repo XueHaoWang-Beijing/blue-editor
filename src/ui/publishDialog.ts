@@ -13,6 +13,7 @@ import {
   type PublishThemeKey,
 } from '../services/publish';
 import { SKINS, migrateSkinId, type SkinId } from '../styles/skins';
+import { $ } from './dom';
 
 export type PublishTab = 'wechat' | 'card' | 'export';
 
@@ -27,9 +28,6 @@ export interface PublishDialogDeps {
   getFallbackSkin: () => SkinId | undefined;
   showToast: (msg: string) => void;
 }
-
-const $ = <T extends HTMLElement = HTMLElement>(id: string): T =>
-  document.getElementById(id) as T;
 
 let deps: PublishDialogDeps | null = null;
 

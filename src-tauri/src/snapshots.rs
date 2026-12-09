@@ -72,25 +72,33 @@ pub fn save_history_snapshot(app: &tauri::AppHandle, doc_path: &str, content: &s
 }
 
 #[tauri::command]
-pub fn history_list(app: tauri::AppHandle, doc_path: String) -> Result<Vec<HistorySnapMeta>, String> {
+pub async fn history_list(
+    app: tauri::AppHandle,
+    doc_path: String,
+) -> Result<Vec<HistorySnapMeta>, String> {
     let dir = history_dir(&app, &doc_path)?;
-    let idx_path = dir.join("index.json");
-    let Ok(raw) = fs::read_to_string(idx_path) else {
-        return Ok(Vec::new());
-    };
-    let Ok(idx) = serde_json::from_str::<HistoryIndex>(&raw) else {
-        return Ok(Vec::new());
-    };
-    let mut out = Vec::new();
-    for ts in idx.snaps.into_iter().rev() {
-        if let Ok(meta) = fs::metadata(dir.join(format!("{ts}.md"))) {
-            out.push(HistorySnapMeta {
-                ts,
-                size: meta.len(),
-            });
+    // 索引读取与文件校验放到阻塞线程，避免历史记录较多时卡住界面
+    tauri::async_runtime::spawn_blocking(move || {
+        let idx_path = dir.join("index.json");
+        let Ok(raw) = fs::read_to_string(idx_path) else {
+            return Vec::new();
+        };
+        let Ok(idx) = serde_json::from_str::<HistoryIndex>(&raw) else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        for ts in idx.snaps.into_iter().rev() {
+            if let Ok(meta) = fs::metadata(dir.join(format!("{ts}.md"))) {
+                out.push(HistorySnapMeta {
+                    ts,
+                    size: meta.len(),
+                });
+            }
         }
-    }
-    Ok(out)
+        out
+    })
+    .await
+    .map_err(|e| format!("读取历史任务异常: {e}"))
 }
 
 #[tauri::command]

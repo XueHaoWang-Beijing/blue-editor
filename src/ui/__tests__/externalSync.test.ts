@@ -1,0 +1,101 @@
+// 外部文件先删后建状态机：干净标签不能被 removed 误标成未保存
+
+import { describe, expect, it } from 'vitest';
+import { decideExternalChangeAction } from '../externalSync';
+import type { DocTab } from '../types';
+
+const makeTab = (patch: Partial<DocTab> = {}): DocTab => ({
+  id: 'tab-1',
+  title: 'note.md',
+  path: 'C:/notes/note.md',
+  content: '原文',
+  dirty: false,
+  eol: 'LF',
+  externalChange: null,
+  missingOnDisk: false,
+  ...patch,
+});
+
+/** 模拟主流程按决策落地状态，不含渲染与磁盘读取 */
+function step(tab: DocTab, kind: 'modified' | 'removed') {
+  const action = decideExternalChangeAction(tab, kind);
+  if (action === 'mark-removed') {
+    tab.externalChange = 'removed';
+    tab.missingOnDisk = true;
+  }
+  if (action === 'conflict') {
+    tab.missingOnDisk = false;
+    tab.externalChange = 'modified';
+  }
+  if (action === 'reload') {
+    tab.dirty = false;
+    tab.externalChange = null;
+    tab.missingOnDisk = false;
+  }
+  return action;
+}
+
+/** 模拟横幅「忽略」：只收起横幅，不清磁盘缺失标记 */
+function ignoreBanner(tab: DocTab) {
+  tab.externalChange = null;
+}
+
+describe('decideExternalChangeAction', () => {
+  it('干净标签收到 modified 时自动刷新', () => {
+    expect(step(makeTab(), 'modified')).toBe('reload');
+  });
+
+  it('脏标签收到 modified 时进入冲突态，绝不覆盖', () => {
+    const tab = makeTab({ dirty: true, content: '用户新写的内容' });
+    expect(step(tab, 'modified')).toBe('conflict');
+    expect(tab.dirty).toBe(true);
+    expect(tab.externalChange).toBe('modified');
+    expect(tab.content).toBe('用户新写的内容');
+  });
+
+  it('干净标签收到 removed 时只标 externalChange，保持 dirty=false', () => {
+    const tab = makeTab();
+    expect(step(tab, 'removed')).toBe('mark-removed');
+    expect(tab.externalChange).toBe('removed');
+    expect(tab.missingOnDisk).toBe(true);
+    expect(tab.dirty).toBe(false);
+  });
+
+  it('忽略横幅后仍保留 missingOnDisk，磁盘恢复后自动刷新并清标记', () => {
+    const tab = makeTab();
+    step(tab, 'removed');
+    ignoreBanner(tab);
+    expect(tab.externalChange).toBeNull();
+    expect(tab.missingOnDisk).toBe(true);
+    expect(tab.dirty).toBe(false);
+
+    expect(step(tab, 'modified')).toBe('reload');
+    expect(tab.missingOnDisk).toBe(false);
+    expect(tab.externalChange).toBeNull();
+    expect(tab.dirty).toBe(false);
+  });
+
+  it('git checkout 先删后建：干净标签 removed 后紧接 modified 会恢复自动刷新并清横幅', () => {
+    const tab = makeTab();
+    step(tab, 'removed');
+    expect(tab.externalChange).toBe('removed');
+    expect(tab.dirty).toBe(false);
+
+    expect(step(tab, 'modified')).toBe('reload');
+    expect(tab.externalChange).toBeNull();
+    expect(tab.missingOnDisk).toBe(false);
+    expect(tab.dirty).toBe(false);
+  });
+
+  it('脏标签 removed 后紧接 modified 仍进入冲突态，不丢用户输入', () => {
+    const tab = makeTab({ dirty: true, content: '未保存的草稿' });
+    step(tab, 'removed');
+    expect(tab.dirty).toBe(true);
+
+    expect(step(tab, 'modified')).toBe('conflict');
+    expect(tab.externalChange).toBe('modified');
+    expect(tab.dirty).toBe(true);
+    expect(tab.content).toBe('未保存的草稿');
+  });
+});
+

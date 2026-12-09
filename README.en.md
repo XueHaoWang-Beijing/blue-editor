@@ -115,6 +115,7 @@ Requirements: Node.js 20+, a Rust toolchain, Windows 10/11 (WebView2 included), 
 npm install
 npm run dev                 # Frontend-only preview
 npx.cmd tauri dev           # Desktop development
+npm test                    # Frontend regression tests
 npm run build               # Type check + production build
 Set-Location src-tauri; cargo test
 npx.cmd tauri build         # Windows NSIS / portable build
@@ -134,7 +135,7 @@ Migrated from `Electron + Vditor` to `Tauri 2 + ProseMirror`: the installer shra
 
 ![Architecture and core experience upgrade](docs/capability-upgrade.svg)
 
-The older version retains heavier features such as Mermaid / ECharts and Pandoc-based academic import/export. v1.0 focuses on core writing speed, modern interactions, and lightweight distribution.
+The older version retains heavier features such as Mermaid / ECharts and Pandoc-based academic import/export. The current version focuses on core writing speed, modern interactions, and lightweight distribution.
 
 </details>
 <details>

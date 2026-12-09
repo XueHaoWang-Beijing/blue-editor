@@ -1,0 +1,669 @@
+// 侧栏文件树：目录加载、原地新建/重命名/删除、右键菜单与全文件夹搜索
+
+import { bridge, isTauri, type DirEntryItem } from '../services/bridge';
+import { iconSvg } from '../utils/icons';
+import type { ConfirmDialogOptions } from './dialogs';
+import { $ } from './dom';
+import { basename, dirname, isPathInside, isSamePath, replacePathPrefix } from './paths';
+import type { DocTab } from './types';
+
+export interface FileTreeDeps {
+  getTabs: () => DocTab[];
+  getActiveTab: () => DocTab | null;
+  getActiveTabId: () => string;
+  /** 清空当前激活 id 后按普通流程激活，用于删除后的兜底切换 */
+  activateTabFresh: (id: string) => void;
+  createTab: () => DocTab;
+  renderTabBar: () => void;
+  refreshExternalBanner: () => void;
+  openFileByPath: (path: string) => Promise<unknown>;
+  toggleSidebar: (force?: boolean) => void;
+  switchSidebarPane: (pane: 'files' | 'outline' | 'search') => void;
+  showToast: (msg: string) => void;
+  showConfirmDialog: (opts: ConfirmDialogOptions) => Promise<'primary' | 'secondary' | 'cancel'>;
+  retainWatch: (path: string | null) => void;
+  releaseWatch: (path: string | null) => Promise<void>;
+  /** 搜索命中后交给页内查找定位 */
+  revealSearchHit: (term: string) => void;
+}
+
+let deps: FileTreeDeps | null = null;
+
+function d(): FileTreeDeps {
+  if (!deps) throw new Error('文件树尚未初始化');
+  return deps;
+}
+
+export function initFileTree(next: FileTreeDeps): void {
+  deps = next;
+}
+
+let workspaceDir: string | null = null;
+const expandedDirs = new Set<string>();
+const dirCache = new Map<string, { dirs: DirEntryItem[]; files: DirEntryItem[] }>();
+let workspaceFilesFlat: DirEntryItem[] = [];
+
+let selectedTreePath: string | null = null;
+let selectedTreeKind: 'file' | 'dir' | null = null;
+let treeMenuTargetDir = '';
+let treeMenuItemPath: string | null = null;
+let treeMenuItemKind: 'file' | 'dir' | null = null;
+
+export function hasWorkspaceDir(): boolean {
+  return Boolean(workspaceDir);
+}
+
+export function getWorkspaceFilesFlat(): DirEntryItem[] {
+  return workspaceFilesFlat;
+}
+
+export function getSelectedTree(): { path: string | null; kind: 'file' | 'dir' | null } {
+  return { path: selectedTreePath, kind: selectedTreeKind };
+}
+
+function validateFileName(raw: string): string | null {
+  const name = raw.trim();
+  if (!name) return '名称不能为空';
+  if (name === '.' || name === '..') return '名称不合法';
+  if (/[\/\\:*?"<>|\u0000-\u001f]/.test(name)) return '名称不能包含 / \\ : * ? " < > | 等字符';
+  return null;
+}
+
+function getNewItemTargetDir(): string | null {
+  if (!workspaceDir) return null;
+  if (selectedTreePath && selectedTreeKind === 'dir') return selectedTreePath;
+  if (selectedTreePath && selectedTreeKind === 'file') return dirname(selectedTreePath);
+  return workspaceDir;
+}
+
+function setTreeSelection(path: string | null, kind: 'file' | 'dir' | null): void {
+  selectedTreePath = path;
+  selectedTreeKind = kind;
+  $('file-tree').querySelectorAll<HTMLElement>('li[data-path]').forEach((li) => {
+    li.setAttribute('aria-selected', String(Boolean(path && isSamePath(li.dataset.path, path))));
+  });
+}
+
+function findTreeLiByPath(targetPath: string): HTMLElement | null {
+  const items = $('file-tree').querySelectorAll<HTMLElement>('li[data-path]');
+  for (const li of items) {
+    if (isSamePath(li.dataset.path, targetPath)) return li;
+  }
+  return null;
+}
+
+export async function setWorkspaceDir(dir: string): Promise<void> {
+  workspaceDir = dir;
+  selectedTreePath = null;
+  selectedTreeKind = null;
+  dirCache.clear();
+  $('workspace-dir').textContent = basename(dir) || dir;
+  $('workspace-dir').title = dir;
+  void bridge.settingsSet({ recentDir: dir });
+  await refreshFileTree();
+}
+
+async function loadDirEntries(dir: string) {
+  if (dirCache.has(dir)) return dirCache.get(dir)!;
+  const res = await bridge.listDir(dir);
+  const val = { dirs: res.dirs, files: res.files };
+  dirCache.set(dir, val);
+  return val;
+}
+
+export async function refreshFileTree(): Promise<void> {
+  const ul = $('file-tree');
+  ul.innerHTML = '';
+  workspaceFilesFlat = [];
+  if (!workspaceDir) {
+    ul.innerHTML = '<li class="empty-tip">点击上方「打开」或「目录」载入本地笔记文件夹</li>';
+    return;
+  }
+  await appendTreeNodes(ul, workspaceDir, 0);
+  if (!ul.children.length) {
+    ul.innerHTML = '<li class="empty-tip">该目录下暂无 Markdown 文件</li>';
+  }
+  highlightCurrentInTree();
+  if (selectedTreePath) setTreeSelection(selectedTreePath, selectedTreeKind);
+}
+
+async function appendTreeNodes(ul: HTMLElement, dir: string, depth: number): Promise<void> {
+  const { dirs, files } = await loadDirEntries(dir);
+  for (const item of dirs) {
+    const expanded = expandedDirs.has(item.path);
+    const li = document.createElement('li');
+    li.tabIndex = -1;
+    li.dataset.path = item.path;
+    li.dataset.kind = 'dir';
+    li.dataset.dir = dir;
+    li.dataset.depth = String(depth);
+    li.style.setProperty('--tree-depth', String(depth));
+    li.style.paddingLeft = `${6 + depth * 14}px`;
+    li.title = item.path;
+    const tw = document.createElement('span');
+    tw.className = 'tw';
+    tw.innerHTML = iconSvg(expanded ? 'chevronDown' : 'chevronRight', 13);
+    const ico = document.createElement('span');
+    ico.className = 'tree-ico';
+    ico.innerHTML = iconSvg(expanded ? 'folderOpen' : 'folder', 14);
+    const name = document.createElement('span');
+    name.className = 'tree-name';
+    name.textContent = item.name;
+    li.append(tw, ico, name);
+
+    li.addEventListener('click', (e) => {
+      if ((e.target as HTMLElement | null)?.closest('.tree-inline-input')) return;
+      setTreeSelection(item.path, 'dir');
+      if (expandedDirs.has(item.path)) expandedDirs.delete(item.path);
+      else expandedDirs.add(item.path);
+      void refreshFileTree();
+    });
+    li.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      setTreeSelection(item.path, 'dir');
+      openTreeContextMenu(e.clientX, e.clientY, item.path, item.path, 'dir');
+    });
+    ul.appendChild(li);
+    if (expanded) await appendTreeNodes(ul, item.path, depth + 1);
+  }
+  for (const f of files) {
+    workspaceFilesFlat.push(f);
+    const li = document.createElement('li');
+    li.tabIndex = -1;
+    li.dataset.path = f.path;
+    li.dataset.kind = 'file';
+    li.dataset.dir = dir;
+    li.dataset.depth = String(depth);
+    li.style.setProperty('--tree-depth', String(depth));
+    li.style.paddingLeft = `${26 + depth * 14}px`;
+    li.title = f.path;
+    const ico = document.createElement('span');
+    ico.className = 'tree-ico';
+    ico.innerHTML = iconSvg('file', 14);
+    const name = document.createElement('span');
+    name.className = 'tree-name';
+    name.textContent = f.name;
+    li.append(ico, name);
+
+    li.addEventListener('click', (e) => {
+      if ((e.target as HTMLElement | null)?.closest('.tree-inline-input')) return;
+      setTreeSelection(f.path, 'file');
+      li.focus({ preventScroll: true });
+      void d().openFileByPath(f.path);
+    });
+    li.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      setTreeSelection(f.path, 'file');
+      openTreeContextMenu(e.clientX, e.clientY, dirname(f.path), f.path, 'file');
+    });
+    ul.appendChild(li);
+  }
+}
+
+export function highlightCurrentInTree(): void {
+  const curPath = d().getActiveTab()?.path;
+  $('file-tree').querySelectorAll('li[data-path]').forEach((li) => {
+    const el = li as HTMLElement;
+    el.classList.toggle('current', Boolean(el.dataset.kind === 'file' && isSamePath(el.dataset.path, curPath)));
+  });
+}
+
+export function closeTreeContextMenu(): void {
+  $('tree-context-menu').classList.add('hidden');
+}
+
+export function openTreeContextMenu(
+  x: number,
+  y: number,
+  targetDir: string,
+  itemPath: string | null,
+  itemKind: 'file' | 'dir' | null
+): void {
+  treeMenuTargetDir = targetDir;
+  treeMenuItemPath = itemPath;
+  treeMenuItemKind = itemKind;
+
+  const menu = $('tree-context-menu');
+  const hasItem = Boolean(itemPath && itemKind);
+  menu.querySelectorAll<HTMLElement>('[data-tree-act="rename"], [data-tree-act="delete"]').forEach((btn) => {
+    btn.classList.toggle('hidden', !hasItem);
+  });
+  const seps = menu.querySelectorAll<HTMLElement>('.ctx-sep');
+  if (seps[1]) seps[1].classList.toggle('hidden', !hasItem);
+
+  menu.style.visibility = 'hidden';
+  menu.classList.remove('hidden');
+  const rect = menu.getBoundingClientRect();
+  const left = Math.max(8, Math.min(x, window.innerWidth - rect.width - 8));
+  const top = Math.max(8, Math.min(y, window.innerHeight - rect.height - 8));
+  menu.style.left = `${left}px`;
+  menu.style.top = `${top}px`;
+  menu.style.visibility = '';
+}
+
+export async function startInlineTreeCreate(kind: 'file' | 'dir', targetDir: string): Promise<void> {
+  if (!workspaceDir) return;
+  if ($('sidebar').classList.contains('hidden')) d().toggleSidebar(true);
+  d().switchSidebarPane('files');
+
+  if (!isSamePath(targetDir, workspaceDir)) {
+    expandedDirs.add(targetDir);
+  }
+  dirCache.delete(targetDir);
+  await refreshFileTree();
+
+  const ul = $('file-tree');
+  ul.querySelector('.empty-tip')?.remove();
+  ul.querySelector('.tree-inline-row')?.remove();
+
+  let depth = 0;
+  let anchor: HTMLElement | null = null;
+  if (!isSamePath(targetDir, workspaceDir)) {
+    anchor = findTreeLiByPath(targetDir);
+    if (anchor) depth = Number(anchor.dataset.depth || 0) + 1;
+  }
+
+  const row = document.createElement('li');
+  row.className = 'tree-inline-row';
+  row.dataset.depth = String(depth);
+  row.style.setProperty('--tree-depth', String(depth));
+  row.style.paddingLeft = `${(kind === 'dir' ? 6 : 26) + depth * 14}px`;
+
+  if (kind === 'dir') {
+    const tw = document.createElement('span');
+    tw.className = 'tw';
+    tw.innerHTML = iconSvg('chevronRight', 13);
+    row.appendChild(tw);
+  }
+  const ico = document.createElement('span');
+  ico.className = 'tree-ico';
+  ico.innerHTML = iconSvg(kind === 'dir' ? 'folder' : 'file', 14);
+  const input = document.createElement('input');
+  input.type = 'text';
+  input.className = 'tree-inline-input';
+  input.value = kind === 'file' ? '新笔记.md' : '新建文件夹';
+  input.placeholder = kind === 'file' ? '输入文件名，回车创建…' : '输入文件夹名，回车创建…';
+  row.append(ico, input);
+
+  if (anchor && anchor.parentElement === ul) {
+    anchor.insertAdjacentElement('afterend', row);
+  } else {
+    ul.prepend(row);
+  }
+
+  let settled = false;
+  const cancel = () => {
+    if (settled) return;
+    settled = true;
+    row.remove();
+    if (!ul.children.length) void refreshFileTree();
+  };
+  const commit = async () => {
+    if (settled) return;
+    const raw = input.value.trim();
+    const err = validateFileName(raw);
+    if (err) {
+      settled = true;
+      row.remove();
+      d().showToast(err);
+      if (!ul.children.length) void refreshFileTree();
+      return;
+    }
+    settled = true;
+    try {
+      if (kind === 'file') {
+        const created = await bridge.createFile(targetDir, raw);
+        dirCache.delete(targetDir);
+        setTreeSelection(created, 'file');
+        await refreshFileTree();
+        if (/\.(md|markdown|mdown|txt)$/i.test(created)) {
+          await d().openFileByPath(created);
+        }
+      } else {
+        const created = await bridge.createDir(targetDir, raw);
+        dirCache.delete(targetDir);
+        expandedDirs.add(created);
+        setTreeSelection(created, 'dir');
+        await refreshFileTree();
+      }
+    } catch (createErr) {
+      row.remove();
+      d().showToast(`新建失败: ${createErr}`);
+      await refreshFileTree();
+    }
+  };
+
+  input.addEventListener('keydown', (e) => {
+    e.stopPropagation();
+    if (e.isComposing) return;
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      void commit();
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      cancel();
+    }
+  });
+  input.addEventListener('blur', () => {
+    if (!settled) cancel();
+  });
+
+  input.focus();
+  if (kind === 'file') {
+    const dot = input.value.lastIndexOf('.');
+    if (dot > 0) input.setSelectionRange(0, dot);
+    else input.select();
+  } else {
+    input.select();
+  }
+}
+
+export function startInlineTreeRename(itemPath: string, kind: 'file' | 'dir'): void {
+  const li = findTreeLiByPath(itemPath);
+  if (!li) return;
+  const nameSpan = li.querySelector<HTMLElement>('.tree-name');
+  if (!nameSpan) return;
+
+  const oldName = nameSpan.textContent || basename(itemPath);
+  const input = document.createElement('input');
+  input.type = 'text';
+  input.className = 'tree-inline-input';
+  input.value = oldName;
+  nameSpan.replaceWith(input);
+
+  let settled = false;
+  const restore = () => {
+    if (settled) return;
+    settled = true;
+    input.replaceWith(nameSpan);
+  };
+  const commit = async () => {
+    if (settled) return;
+    const nextName = input.value.trim();
+    if (!nextName || nextName === oldName) {
+      restore();
+      return;
+    }
+    const err = validateFileName(nextName);
+    if (err) {
+      d().showToast(err);
+      restore();
+      return;
+    }
+    settled = true;
+    const tabs = d().getTabs();
+    const affected = tabs.filter((tab) =>
+      tab.path ? (kind === 'file' ? isSamePath(tab.path, itemPath) : isPathInside(tab.path, itemPath)) : false
+    );
+    // 重命名前先撤销监听，避免系统把旧路径的删除事件误报成外部改动
+    await Promise.all(affected.map((tab) => d().releaseWatch(tab.path)));
+    let watchesRestored = false;
+    try {
+      const newPath = await bridge.renameItem(itemPath, nextName);
+      if (kind === 'file') {
+        for (const tab of tabs) {
+          if (isSamePath(tab.path, itemPath)) {
+            tab.path = newPath;
+            tab.title = basename(newPath);
+          }
+        }
+      } else {
+        const nextExpanded = new Set<string>();
+        for (const p of expandedDirs) {
+          nextExpanded.add(isPathInside(p, itemPath) ? replacePathPrefix(p, itemPath, newPath) : p);
+        }
+        expandedDirs.clear();
+        nextExpanded.forEach((p) => expandedDirs.add(p));
+        for (const tab of tabs) {
+          if (tab.path && isPathInside(tab.path, itemPath)) {
+            tab.path = replacePathPrefix(tab.path, itemPath, newPath);
+          }
+        }
+      }
+      for (const tab of affected) d().retainWatch(tab.path);
+      watchesRestored = true;
+      dirCache.clear();
+      setTreeSelection(newPath, kind);
+      d().renderTabBar();
+      await refreshFileTree();
+      d().showToast(`已重命名为 ${basename(newPath)}`);
+    } catch (renameErr) {
+      if (!watchesRestored) for (const tab of affected) d().retainWatch(tab.path);
+      input.replaceWith(nameSpan);
+      d().showToast(`重命名失败: ${renameErr}`);
+    }
+  };
+
+  input.addEventListener('click', (e) => e.stopPropagation());
+  input.addEventListener('keydown', (e) => {
+    e.stopPropagation();
+    if (e.isComposing) return;
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      void commit();
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      restore();
+    }
+  });
+  input.addEventListener('blur', () => {
+    if (!settled) void commit();
+  });
+
+  input.focus();
+  if (kind === 'file') {
+    const dot = oldName.lastIndexOf('.');
+    if (dot > 0) input.setSelectionRange(0, dot);
+    else input.select();
+  } else {
+    input.select();
+  }
+}
+
+export async function deleteTreeItem(itemPath: string, kind: 'file' | 'dir'): Promise<void> {
+  const itemName = basename(itemPath);
+  const choice = await d().showConfirmDialog({
+    title: kind === 'dir' ? '删除文件夹' : '删除文档',
+    message:
+      kind === 'dir'
+        ? `确定永久删除文件夹「${itemName}」及其中的全部内容吗？此操作无法撤销。`
+        : `确定永久删除文档「${itemName}」吗？此操作无法撤销。`,
+    primaryText: '确认删除',
+    cancelText: '取消',
+    danger: true,
+  });
+  if (choice !== 'primary') return;
+
+  const tabs = d().getTabs();
+  const affected = tabs.filter((tab) =>
+    tab.path ? (kind === 'dir' ? isPathInside(tab.path, itemPath) : isSamePath(tab.path, itemPath)) : false
+  );
+  // 内部删除前先撤销监听，避免把主动删除误报成外部移除
+  await Promise.all(affected.map((tab) => d().releaseWatch(tab.path)));
+  let deleted = false;
+
+  try {
+    await bridge.deleteItem(itemPath);
+    deleted = true;
+    if (kind === 'dir') {
+      for (const p of [...expandedDirs]) {
+        if (isPathInside(p, itemPath)) expandedDirs.delete(p);
+      }
+      dirCache.clear();
+    } else {
+      dirCache.delete(dirname(itemPath));
+    }
+
+    const toCloseIds: string[] = [];
+    for (const tab of tabs) {
+      if (!tab.path) continue;
+      const hit = kind === 'dir' ? isPathInside(tab.path, itemPath) : isSamePath(tab.path, itemPath);
+      if (!hit) continue;
+      if (!tab.dirty) {
+        toCloseIds.push(tab.id);
+      } else {
+        tab.path = null;
+        tab.externalChange = null;
+      }
+    }
+    for (const id of toCloseIds) {
+      const idx = tabs.findIndex((t) => t.id === id);
+      if (idx !== -1) {
+        void bridge.draftClear(id);
+        tabs.splice(idx, 1);
+      }
+    }
+    if (!tabs.length) {
+      d().createTab();
+    } else if (!tabs.some((t) => t.id === d().getActiveTabId())) {
+      d().activateTabFresh(tabs[0].id);
+    } else {
+      d().renderTabBar();
+      d().refreshExternalBanner();
+    }
+
+    if (selectedTreePath && isPathInside(selectedTreePath, itemPath)) {
+      selectedTreePath = null;
+      selectedTreeKind = null;
+    }
+    await refreshFileTree();
+    d().showToast(`已删除 ${itemName}`);
+  } catch (err) {
+    if (!deleted) for (const tab of affected) d().retainWatch(tab.path);
+    d().showToast(`删除失败: ${err}`);
+  }
+}
+
+export async function runWorkspaceSearch(): Promise<void> {
+  const q = $<HTMLInputElement>('ws-search-input').value.trim();
+  const list = $('ws-search-results');
+  const meta = $('ws-search-meta');
+  list.innerHTML = '';
+  if (!workspaceDir) {
+    meta.textContent = '请先在「文件」页打开一个文件夹';
+    return;
+  }
+  if (!q) {
+    meta.textContent = '输入关键词检索整个目录';
+    return;
+  }
+  const t0 = performance.now();
+  try {
+    const hits = await bridge.searchWorkspace(workspaceDir, q, 150);
+    const cost = Math.round((performance.now() - t0) * 10) / 10;
+    meta.textContent = `命中 ${hits.length} 处 · ${cost} ms`;
+    if (!hits.length) {
+      list.innerHTML = '<li class="empty-tip">未找到匹配内容</li>';
+      return;
+    }
+    for (const hit of hits) {
+      const li = document.createElement('li');
+      li.className = 'search-hit';
+      const fileRow = document.createElement('div');
+      fileRow.className = 'search-hit-file';
+      const relPath = document.createElement('span');
+      relPath.textContent = hit.relPath;
+      const lineNo = document.createElement('span');
+      lineNo.textContent = `:${hit.line}`;
+      fileRow.append(relPath, lineNo);
+      const lineText = document.createElement('div');
+      lineText.className = 'search-hit-line';
+      lineText.textContent = hit.snippet;
+      li.append(fileRow, lineText);
+      li.addEventListener('click', async () => {
+        await d().openFileByPath(hit.path);
+        d().revealSearchHit(q);
+      });
+      list.appendChild(li);
+    }
+  } catch (err) {
+    meta.textContent = `搜索出错: ${err}`;
+  }
+}
+
+/** 侧栏文件树专属事件：新建按钮、空白右键、右键菜单动作与键盘删除/重命名 */
+export function bindFileTreeEvents(): void {
+  $('btn-new-file').addEventListener('click', async () => {
+    if (!workspaceDir) {
+      d().createTab();
+      return;
+    }
+    const targetDir = getNewItemTargetDir() || workspaceDir;
+    await startInlineTreeCreate('file', targetDir);
+  });
+  $('btn-new-folder').addEventListener('click', async () => {
+    if (!workspaceDir) {
+      d().showToast('请先打开一个本地文件夹，再新建子文件夹');
+      return;
+    }
+    const targetDir = getNewItemTargetDir() || workspaceDir;
+    await startInlineTreeCreate('dir', targetDir);
+  });
+
+  const fileTreeEl = $('file-tree');
+  const paneFilesEl = $('pane-files');
+  paneFilesEl.addEventListener('contextmenu', (e) => {
+    if ((e.target as HTMLElement | null)?.closest('#file-tree li[data-path], .pane-head')) return;
+    if (!workspaceDir) return;
+    e.preventDefault();
+    openTreeContextMenu(e.clientX, e.clientY, workspaceDir, null, null);
+  });
+  paneFilesEl.addEventListener('scroll', closeTreeContextMenu);
+
+  const treeCtxMenu = $('tree-context-menu');
+  treeCtxMenu.querySelectorAll<HTMLElement>('[data-tree-act]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const act = btn.dataset.treeAct;
+      const targetDir = treeMenuTargetDir || workspaceDir || '';
+      const itemPath = treeMenuItemPath;
+      const itemKind = treeMenuItemKind;
+      closeTreeContextMenu();
+      if (act === 'new-file') {
+        if (targetDir) await startInlineTreeCreate('file', targetDir);
+      } else if (act === 'new-dir') {
+        if (targetDir) await startInlineTreeCreate('dir', targetDir);
+      } else if (act === 'rename') {
+        if (itemPath && itemKind) startInlineTreeRename(itemPath, itemKind);
+      } else if (act === 'reveal') {
+        const revealTarget = itemPath || targetDir;
+        if (!revealTarget) return;
+        if (!isTauri()) {
+          d().showToast('浏览器预览模式不支持打开系统文件夹');
+          return;
+        }
+        try {
+          await bridge.revealItemInDir(revealTarget);
+        } catch (err) {
+          d().showToast(`打开系统文件夹失败: ${err}`);
+        }
+      } else if (act === 'delete') {
+        if (itemPath && itemKind) await deleteTreeItem(itemPath, itemKind);
+      }
+    });
+  });
+
+  document.addEventListener('click', (e) => {
+    if (treeCtxMenu.classList.contains('hidden')) return;
+    if (!treeCtxMenu.contains(e.target as Node)) closeTreeContextMenu();
+  });
+  window.addEventListener('blur', closeTreeContextMenu);
+  fileTreeEl.addEventListener('keydown', (e) => {
+    if ((e.target as HTMLElement | null)?.closest('.tree-inline-input')) return;
+    if (!selectedTreePath || !selectedTreeKind) return;
+    if (e.key === 'F2') {
+      e.preventDefault();
+      e.stopPropagation();
+      startInlineTreeRename(selectedTreePath, selectedTreeKind);
+    } else if (e.key === 'Delete') {
+      e.preventDefault();
+      e.stopPropagation();
+      void deleteTreeItem(selectedTreePath, selectedTreeKind);
+    }
+  });
+
+  $<HTMLInputElement>('ws-search-input').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') void runWorkspaceSearch();
+  });
+}

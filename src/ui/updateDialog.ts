@@ -12,6 +12,7 @@ import {
   type UpdateInfo,
   type UpdateProgress,
 } from '../services/updater';
+import { $ } from './dom';
 
 export interface UpdateDialogDeps {
   getSettings: () => AppSettings;
@@ -19,9 +20,6 @@ export interface UpdateDialogDeps {
   setSettings: (patch: Partial<AppSettings>) => void;
   showToast: (msg: string) => void;
 }
-
-const $ = <T extends HTMLElement = HTMLElement>(id: string): T =>
-  document.getElementById(id) as T;
 
 let deps: UpdateDialogDeps | null = null;
 let pendingUpdate: UpdateInfo | null = null;

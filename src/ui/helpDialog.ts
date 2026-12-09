@@ -1,6 +1,7 @@
 // F1 帮助速查：分组说明卡片、关键词过滤与一键直达
 
 import { iconSvg, type IconName } from '../utils/icons';
+import { $ } from './dom';
 
 export type HelpGroup = 'write' | 'focus' | 'publish' | 'efficiency';
 
@@ -24,9 +25,6 @@ export interface HelpDialogDeps {
   openHistoryDialog: () => void;
   openUpdateDialog: (force?: boolean) => Promise<void>;
 }
-
-const $ = <T extends HTMLElement = HTMLElement>(id: string): T =>
-  document.getElementById(id) as T;
 
 let deps: HelpDialogDeps | null = null;
 let activeGroup: HelpGroup = 'write';

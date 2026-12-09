@@ -17,8 +17,50 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  verify:
+    name: 发版前测试 ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows
+            os: windows-latest
+          - name: macOS
+            os: macos-latest
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 安装 Node.js 并启用 npm 缓存
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: 安装 Rust 工具链
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: 缓存 Rust 构建
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
+      - name: 安装前端依赖
+        run: npm ci
+
+      - name: 运行前端回归测试
+        run: npm test
+
+      - name: 检查类型并构建前端
+        run: npm run build
+
+      - name: 运行 Rust 单元测试
+        run: cargo test --manifest-path src-tauri/Cargo.toml
+
   build:
     name: 构建 ${{ matrix.name }}
+    needs: verify
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false

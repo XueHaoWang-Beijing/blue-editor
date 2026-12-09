@@ -115,6 +115,7 @@ scoop install betterblueblue/blue-editor
 npm install
 npm run dev                 # 纯前端预览
 npx.cmd tauri dev           # 桌面端开发
+npm test                    # 前端回归测试
 npm run build               # 类型检查 + 生产构建
 Set-Location src-tauri; cargo test
 npx.cmd tauri build         # Windows NSIS / 绿色版
@@ -134,7 +135,7 @@ npm run tauri:release       # 签名发布构建
 
 ![架构与核心体验跃迁](docs/capability-upgrade.svg)
 
-旧版仍保留 Mermaid / ECharts / Pandoc 学术格式导入导出等重能力；v1.0 聚焦核心写作速度、现代交互与轻量分发。
+旧版仍保留 Mermaid / ECharts / Pandoc 学术格式导入导出等重能力；当前版本聚焦核心写作速度、现代交互与轻量分发。
 
 </details>
 <details>
