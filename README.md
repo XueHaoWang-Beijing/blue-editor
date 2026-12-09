@@ -15,6 +15,12 @@
   <img src="https://img.shields.io/github/license/betterblueblue/blue-editor?style=flat-square&color=2f5bd6" alt="MIT License">
 </p>
 
+<div align="center">
+
+简体中文 · [English](README.en.md)
+
+</div>
+
 <p align="center">
   <a href="#核心特性">核心特性</a> ·
   <a href="#界面预览">界面预览</a> ·
@@ -34,7 +40,7 @@
 - **轻量设置中心与自定义 CSS 主题**：`Ctrl+,` 一键开关顶栏按钮、导入外部 `.css` 主题、实时编写内联 CSS，写坏了按 `Ctrl+Alt+Shift+0` 急救还原。
 - **一稿多发与金句卡片**：微信公众号（外链转脚注）/ 知乎 / 掘金一键复制，支持公众号 / 知乎 **375px 手机屏宽实时预览**；2× 高清、**6 种风格**（与 6 套皮肤同步）的金句分享卡片。
 - **零依赖专业导出**：无需 Pandoc / Office，直出 Word `.docx`、单文件 HTML 与无页眉页脚静默 PDF。
-- **本地安全与版本时光机**：Rust 毫秒级全文搜索、自动草稿、最多 100 份历史快照红绿 Diff 恢复、应用内在线更新。
+- **本地安全与版本时光机**：Rust 毫秒级全文搜索、自动草稿、最多 100 份历史快照红绿 Diff 恢复、应用内在线更新、外部文件变更自动监听与无感同步（冲突时支持红绿 Diff 对比）。
 
 ## 界面预览
 

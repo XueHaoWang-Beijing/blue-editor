@@ -1,0 +1,609 @@
+// 设置读写、自定义 CSS 主题与原生窗口顶栏同步
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use tauri_plugin_opener::OpenerExt;
+
+use crate::common::{
+    has_ext, settings_file, themes_dir, CustomThemeMeta, THEME_CSS_MAX_BYTES,
+};
+
+#[tauri::command]
+pub fn settings_get(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
+    let f = settings_file(&app)?;
+    match fs::read_to_string(f) {
+        Ok(raw) => Ok(serde_json::from_str(&raw).unwrap_or_else(|_| serde_json::json!({}))),
+        Err(_) => Ok(serde_json::json!({})),
+    }
+}
+
+#[tauri::command]
+pub fn settings_set(app: tauri::AppHandle, patch: serde_json::Value) -> Result<(), String> {
+    let f = settings_file(&app)?;
+    let mut cur = fs::read_to_string(&f)
+        .ok()
+        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+        .unwrap_or_else(|| serde_json::json!({}));
+    if let (Some(dst), Some(src)) = (cur.as_object_mut(), patch.as_object()) {
+        for (k, v) in src {
+            dst.insert(k.clone(), v.clone());
+        }
+    }
+    let json = serde_json::to_string_pretty(&cur).map_err(|e| e.to_string())?;
+    fs::write(f, json).map_err(|e| e.to_string())
+}
+
+// ---------- 原生窗口标题栏与皮肤同步 ----------
+
+/// sRGB 字节还原为 Windows GDI COLORREF（0x00BBGGRR），DWM 标题栏颜色必需该字节序
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn rgb_to_colorref(r: u8, g: u8, b: u8) -> u32 {
+    (u32::from(b) << 16) | (u32::from(g) << 8) | u32::from(r)
+}
+
+/// 计算与当前皮肤协调的 1px 原生窗口边框颜色（GDI COLORREF）
+/// 浅色皮肤向文字方向混入 12%，深色皮肤混入 16%，避免无边框窗口出现刺眼白边或死黑边
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn chrome_border_color(bg: [u8; 3], text: [u8; 3], is_dark: bool) -> u32 {
+    let ratio: u32 = if is_dark { 16 } else { 12 };
+    let mix = |a: u8, b: u8| -> u8 {
+        ((u32::from(a) * (100 - ratio) + u32::from(b) * ratio + 50) / 100) as u8
+    };
+    rgb_to_colorref(mix(bg[0], text[0]), mix(bg[1], text[1]), mix(bg[2], text[2]))
+}
+
+/// 内置六套皮肤（含旧版名称兼容映射）的顶栏默认底色 / 文字色与深浅标记，需与 src/styles/themes.css 保持一致
+pub fn skin_default_chrome(skin: &str) -> ([u8; 3], [u8; 3], bool) {
+    match skin {
+        // 笺纸 / 旧版宣墨：--ui-panel #f1ece0 / --ui-text #26221e
+        "paper" | "zen" => ([0xf1, 0xec, 0xe0], [0x26, 0x22, 0x1e], false),
+        // 刊物 / 旧版硬蓝：--ui-panel #f2f1ec / --ui-text #111318
+        "editorial" | "swiss" => ([0xf2, 0xf1, 0xec], [0x11, 0x13, 0x18], false),
+        // 深靛：--ui-panel #101728 / --ui-text #e7eefc
+        "midnight" => ([0x10, 0x17, 0x28], [0xe7, 0xee, 0xfc], true),
+        // 玄石 / 旧版石墨：--ui-panel #1b1b1e / --ui-text #e7e7eb
+        "obsidian" | "graphite" => ([0x1b, 0x1b, 0x1e], [0xe7, 0xe7, 0xeb], true),
+        // 松烟：--ui-panel #211d19 / --ui-text #eae0d2
+        "dusk" => ([0x21, 0x1d, 0x19], [0xea, 0xe0, 0xd2], true),
+        // 青瓷 / 旧版北欧及未知值默认兜底：--ui-panel #f1f5fb / --ui-text #131b2e
+        _ => ([0xf1, 0xf5, 0xfb], [0x13, 0x1b, 0x2e], false),
+    }
+}
+
+/// 按设置内容与当前系统深浅主题推算启动首帧应选用的皮肤名称
+pub fn resolve_startup_skin(settings: &serde_json::Value, system_is_dark: Option<bool>) -> String {
+    let str_field = |key: &str| -> Option<String> {
+        settings
+            .get(key)
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+    };
+    let mode = str_field("themeMode");
+    if mode.as_deref() == Some("system") {
+        return if system_is_dark == Some(true) {
+            str_field("darkSkin").unwrap_or_else(|| "midnight".to_string())
+        } else {
+            str_field("lightSkin").unwrap_or_else(|| "porcelain".to_string())
+        };
+    }
+    str_field("skin").unwrap_or_else(|| match mode.as_deref() {
+        Some("dark") => str_field("darkSkin").unwrap_or_else(|| "midnight".to_string()),
+        Some("light") => str_field("lightSkin").unwrap_or_else(|| "porcelain".to_string()),
+        _ => "porcelain".to_string(),
+    })
+}
+
+#[cfg(target_os = "windows")]
+#[link(name = "dwmapi")]
+extern "system" {
+    fn DwmSetWindowAttribute(
+        hwnd: *mut core::ffi::c_void,
+        dwattribute: u32,
+        pvattribute: *const core::ffi::c_void,
+        cbattribute: u32,
+    ) -> i32;
+}
+
+/// 把皮肤颜色刷到原生窗口：深浅主题标记、窗口兜底底色；Windows 同步圆角、边框色与标题栏颜色
+pub fn apply_window_chrome(window: &tauri::WebviewWindow, bg: [u8; 3], text: [u8; 3], is_dark: bool) {
+    // 跨平台：Windows 与 macOS 都能据此切换深/浅色原生控件与系统菜单色调
+    let _ = window.set_theme(Some(if is_dark {
+        tauri::Theme::Dark
+    } else {
+        tauri::Theme::Light
+    }));
+    // 防窗口缩放 / 启动瞬间露白
+    let _ = window.set_background_color(Some(tauri::window::Color(bg[0], bg[1], bg[2], 255)));
+
+    #[cfg(target_os = "windows")]
+    {
+        const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
+        const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
+        const DWMWCP_ROUND: u32 = 2;
+        const DWMWA_BORDER_COLOR: u32 = 34;
+        const DWMWA_CAPTION_COLOR: u32 = 35;
+        const DWMWA_TEXT_COLOR: u32 = 36;
+        if let Ok(hwnd) = window.hwnd() {
+            let dark: i32 = if is_dark { 1 } else { 0 };
+            let corner: u32 = DWMWCP_ROUND;
+            let border = chrome_border_color(bg, text, is_dark);
+            let caption = rgb_to_colorref(bg[0], bg[1], bg[2]);
+            let text_color = rgb_to_colorref(text[0], text[1], text[2]);
+            // Win10 不支持 33/34/35/36 时返回非 0 HRESULT，静默忽略，绝不打断启动或切肤
+            unsafe {
+                let _ = DwmSetWindowAttribute(
+                    hwnd.0,
+                    DWMWA_USE_IMMERSIVE_DARK_MODE,
+                    &dark as *const i32 as *const core::ffi::c_void,
+                    std::mem::size_of::<i32>() as u32,
+                );
+                let _ = DwmSetWindowAttribute(
+                    hwnd.0,
+                    DWMWA_WINDOW_CORNER_PREFERENCE,
+                    &corner as *const u32 as *const core::ffi::c_void,
+                    std::mem::size_of::<u32>() as u32,
+                );
+                let _ = DwmSetWindowAttribute(
+                    hwnd.0,
+                    DWMWA_BORDER_COLOR,
+                    &border as *const u32 as *const core::ffi::c_void,
+                    std::mem::size_of::<u32>() as u32,
+                );
+                let _ = DwmSetWindowAttribute(
+                    hwnd.0,
+                    DWMWA_CAPTION_COLOR,
+                    &caption as *const u32 as *const core::ffi::c_void,
+                    std::mem::size_of::<u32>() as u32,
+                );
+                let _ = DwmSetWindowAttribute(
+                    hwnd.0,
+                    DWMWA_TEXT_COLOR,
+                    &text_color as *const u32 as *const core::ffi::c_void,
+                    std::mem::size_of::<u32>() as u32,
+                );
+            }
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    let _ = text;
+}
+
+/// 前端实时采样后回传，把标题栏与当前皮肤 / 自定义 CSS 对齐
+#[tauri::command]
+pub fn sync_window_chrome(
+    window: tauri::WebviewWindow,
+    bg: [u8; 3],
+    text: [u8; 3],
+    is_dark: bool,
+) -> Result<(), String> {
+    apply_window_chrome(&window, bg, text, is_dark);
+    Ok(())
+}
+
+// ---------- 自定义 CSS 主题 ----------
+
+/// 校验主题 id：只允许单个安全文件名，杜绝路径穿越与非法字符
+fn sanitize_theme_id(raw: &str) -> Result<String, String> {
+    let mut name = raw.trim();
+    if name.to_lowercase().ends_with(".css") {
+        name = &name[..name.len() - 4];
+    }
+    let name = name.trim();
+    if name.is_empty() {
+        return Err("主题名称不能为空".into());
+    }
+    if name == "." || name == ".." {
+        return Err("主题名称不合法".into());
+    }
+    if name.chars().count() > 64 {
+        return Err("主题名称不能超过 64 个字符".into());
+    }
+    if name.chars().any(|c| {
+        c.is_control() || matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|')
+    }) {
+        return Err("主题名称包含非法字符".into());
+    }
+    Ok(name.to_string())
+}
+
+fn theme_meta(id: &str, path: &Path) -> CustomThemeMeta {
+    CustomThemeMeta {
+        id: id.to_string(),
+        name: id.to_string(),
+        path: path.to_string_lossy().to_string(),
+        size: fs::metadata(path).map(|m| m.len()).unwrap_or(0),
+    }
+}
+
+/// 取出主题文件路径，同时保证 id 合法且不会逃出主题目录
+fn theme_file_in_dir(dir: &Path, id: &str) -> Result<PathBuf, String> {
+    let safe = sanitize_theme_id(id)?;
+    Ok(dir.join(format!("{safe}.css")))
+}
+
+fn themes_list_in_dir(dir: &Path) -> Result<Vec<CustomThemeMeta>, String> {
+    let mut out = Vec::new();
+    if let Ok(entries) = fs::read_dir(dir) {
+        for ent in entries.flatten() {
+            let path = ent.path();
+            if !path.is_file() || !has_ext(&path, &["css"]) {
+                continue;
+            }
+            let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            let Ok(safe) = sanitize_theme_id(stem) else {
+                continue;
+            };
+            out.push(theme_meta(&safe, &path));
+        }
+    }
+    out.sort_by_key(|m| m.name.to_lowercase());
+    Ok(out)
+}
+
+fn themes_read_in_dir(dir: &Path, id: &str) -> Result<String, String> {
+    let path = theme_file_in_dir(dir, id)?;
+    let meta = fs::metadata(&path).map_err(|_| "主题文件不存在".to_string())?;
+    if meta.len() > THEME_CSS_MAX_BYTES {
+        return Err("主题文件超过 512 KB 上限".into());
+    }
+    fs::read_to_string(&path).map_err(|e| format!("读取主题失败: {e}"))
+}
+
+fn themes_import_to_dir(dir: &Path, src: &Path) -> Result<CustomThemeMeta, String> {
+    if !src.is_file() {
+        return Err("源文件不存在".into());
+    }
+    if !has_ext(src, &["css"]) {
+        return Err("仅支持导入 .css 文件".into());
+    }
+    let meta = fs::metadata(src).map_err(|e| format!("读取源文件失败: {e}"))?;
+    if meta.len() > THEME_CSS_MAX_BYTES {
+        return Err("主题文件超过 512 KB 上限".into());
+    }
+    let stem = src
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .ok_or_else(|| "无法解析主题文件名".to_string())?;
+    let id = sanitize_theme_id(stem)?;
+    let dest = theme_file_in_dir(dir, &id)?;
+    fs::copy(src, &dest).map_err(|e| format!("复制主题失败: {e}"))?;
+    Ok(theme_meta(&id, &dest))
+}
+
+/// 新建示例模板；已存在时绝不覆盖用户修改
+fn themes_create_template_in_dir(dir: &Path) -> Result<CustomThemeMeta, String> {
+    let id = "custom-template";
+    let path = theme_file_in_dir(dir, id)?;
+    if !path.exists() {
+        let template = r##"/* Blue Editor 自定义 CSS 主题示例（适配新版 Token 与向后兼容旧变量）
+   保存到本机应用数据目录 themes/ 下即可在调色盘或设置中心选用。
+   若做暗色主题，请加上 color-scheme: dark; ，界面滚动条与表单会自动切到暗色。 */
+:root {
+  color-scheme: light;
+
+  /* 表面与边框 */
+  --ui-bg: #fbfdff;
+  --ui-panel: #f1f5fb;
+  --ui-card: #ffffff;
+  --ui-float: rgba(255, 255, 255, 0.88);
+  --ui-border: rgba(25, 48, 94, 0.085);
+  --ui-border2: rgba(25, 48, 94, 0.16);
+
+  /* 文字与强调色 */
+  --ui-text: #131b2e;
+  --ui-text2: #4a5670;
+  --ui-accent: #1f7a5c;
+  --ui-accent-soft: rgba(31, 122, 92, 0.10);
+  --ui-code-bg: #f4f7fc;
+
+  /* 字体与圆角（同时保留 --font-body 以兼容旧版主题写法） */
+  --font-ui: "Inter", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --font-body: var(--font-ui);
+  --font-editor: var(--font-body);
+  --editor-line-height: 1.85;
+  --ui-radius: 8px;
+
+  /* 可选：代码语法高亮色位（--hljs-comment / keyword / string / title / number / type / attr / punct） */
+  /* --hljs-keyword: #c42b5b; */
+}
+
+/* 正文区排版：例如微调字距与行高 */
+.ProseMirror {
+  line-height: var(--editor-line-height, 1.85);
+  letter-spacing: 0.01em;
+}
+"##;
+        fs::write(&path, template).map_err(|e| format!("写入示例主题失败: {e}"))?;
+    }
+    Ok(theme_meta(id, &path))
+}
+
+#[tauri::command]
+pub fn themes_list(app: tauri::AppHandle) -> Result<Vec<CustomThemeMeta>, String> {
+    themes_list_in_dir(&themes_dir(&app)?)
+}
+
+#[tauri::command]
+pub fn themes_read(app: tauri::AppHandle, id: String) -> Result<String, String> {
+    themes_read_in_dir(&themes_dir(&app)?, &id)
+}
+
+#[tauri::command]
+pub fn themes_import(app: tauri::AppHandle, src_path: String) -> Result<CustomThemeMeta, String> {
+    themes_import_to_dir(&themes_dir(&app)?, &PathBuf::from(src_path))
+}
+
+#[tauri::command]
+pub fn themes_create_template(app: tauri::AppHandle) -> Result<CustomThemeMeta, String> {
+    themes_create_template_in_dir(&themes_dir(&app)?)
+}
+
+#[tauri::command]
+pub fn themes_open_dir(app: tauri::AppHandle) -> Result<String, String> {
+    let dir = themes_dir(&app)?;
+    let target = dir.to_string_lossy().to_string();
+    app.opener()
+        .open_path(target.clone(), None::<&str>)
+        .map_err(|e| format!("打开主题目录失败: {e}"))?;
+    Ok(target)
+}
+
+#[cfg(test)]
+mod window_chrome_tests {
+    use super::{chrome_border_color, resolve_startup_skin, rgb_to_colorref, skin_default_chrome};
+    use serde_json::json;
+
+    #[test]
+    fn colorref_keeps_bgr_byte_order() {
+        // COLORREF = 0x00BBGGRR：R 在最低字节，绝不与 B 颠倒
+        assert_eq!(rgb_to_colorref(0x12, 0x34, 0x56), 0x0056_3412);
+        assert_eq!(rgb_to_colorref(255, 0, 0), 0x0000_00FF);
+        assert_eq!(rgb_to_colorref(0, 255, 0), 0x0000_FF00);
+        assert_eq!(rgb_to_colorref(0, 0, 255), 0x00FF_0000);
+    }
+
+    #[test]
+    fn skin_chrome_matches_builtin_themes() {
+        // 新版 6 套皮肤
+        assert_eq!(
+            skin_default_chrome("porcelain"),
+            ([0xf1, 0xf5, 0xfb], [0x13, 0x1b, 0x2e], false)
+        );
+        assert_eq!(
+            skin_default_chrome("paper"),
+            ([0xf1, 0xec, 0xe0], [0x26, 0x22, 0x1e], false)
+        );
+        assert_eq!(
+            skin_default_chrome("editorial"),
+            ([0xf2, 0xf1, 0xec], [0x11, 0x13, 0x18], false)
+        );
+        assert_eq!(
+            skin_default_chrome("midnight"),
+            ([0x10, 0x17, 0x28], [0xe7, 0xee, 0xfc], true)
+        );
+        assert_eq!(
+            skin_default_chrome("obsidian"),
+            ([0x1b, 0x1b, 0x1e], [0xe7, 0xe7, 0xeb], true)
+        );
+        assert_eq!(
+            skin_default_chrome("dusk"),
+            ([0x21, 0x1d, 0x19], [0xea, 0xe0, 0xd2], true)
+        );
+        // 旧版 4 套皮肤兼容映射
+        assert_eq!(skin_default_chrome("nordic"), skin_default_chrome("porcelain"));
+        assert_eq!(skin_default_chrome("zen"), skin_default_chrome("paper"));
+        assert_eq!(skin_default_chrome("swiss"), skin_default_chrome("editorial"));
+        assert_eq!(skin_default_chrome("graphite"), skin_default_chrome("obsidian"));
+        // 未知皮肤回退青瓷
+        assert_eq!(skin_default_chrome("unknown"), skin_default_chrome("porcelain"));
+    }
+
+    #[test]
+    fn border_color_mixes_bg_and_text() {
+        // 亮色按 12% 混合，暗色按 16% 混合，并输出 COLORREF 字节序
+        assert_eq!(
+            chrome_border_color([200, 200, 200], [100, 100, 100], false),
+            rgb_to_colorref(188, 188, 188)
+        );
+        assert_eq!(
+            chrome_border_color([0, 0, 0], [100, 200, 50], true),
+            rgb_to_colorref(16, 32, 8)
+        );
+    }
+
+    #[test]
+    fn startup_skin_respects_theme_mode_and_defaults() {
+        assert_eq!(resolve_startup_skin(&json!({}), Some(true)), "porcelain");
+        assert_eq!(
+            resolve_startup_skin(&json!({ "skin": "paper" }), Some(true)),
+            "paper"
+        );
+        // 跟随系统深浅色时分别启用对应首选皮肤
+        assert_eq!(
+            resolve_startup_skin(&json!({ "themeMode": "system" }), Some(false)),
+            "porcelain"
+        );
+        assert_eq!(
+            resolve_startup_skin(&json!({ "themeMode": "system" }), Some(true)),
+            "midnight"
+        );
+        assert_eq!(
+            resolve_startup_skin(
+                &json!({ "themeMode": "system", "lightSkin": "editorial", "darkSkin": "dusk" }),
+                Some(false)
+            ),
+            "editorial"
+        );
+        assert_eq!(
+            resolve_startup_skin(
+                &json!({ "themeMode": "system", "lightSkin": "editorial", "darkSkin": "dusk" }),
+                Some(true)
+            ),
+            "dusk"
+        );
+        // 读取不到系统深浅色时安全回退亮色首选
+        assert_eq!(
+            resolve_startup_skin(
+                &json!({ "themeMode": "system", "lightSkin": "paper" }),
+                None
+            ),
+            "paper"
+        );
+    }
+}
+
+#[cfg(test)]
+mod theme_tests {
+    use super::{
+        sanitize_theme_id, themes_create_template_in_dir, themes_import_to_dir,
+        themes_list_in_dir, themes_read_in_dir, THEME_CSS_MAX_BYTES,
+    };
+    use std::fs;
+    use std::path::{Path, PathBuf};
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+
+    /// 每个测试独占的临时目录，Drop 时自动删除，避免污染系统 tmp
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new() -> Self {
+            let n = SEQ.fetch_add(1, Ordering::Relaxed);
+            let path = std::env::temp_dir().join(format!(
+                "blue-editor-theme-test-{}-{}-{}",
+                std::process::id(),
+                crate::common::now_ms(),
+                n
+            ));
+            fs::create_dir_all(&path).unwrap();
+            TempDir(path)
+        }
+
+        fn path(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn rejects_traversal_and_illegal_names() {
+        assert!(sanitize_theme_id("../etc/passwd").is_err());
+        assert!(sanitize_theme_id("..\\evil").is_err());
+        assert!(sanitize_theme_id("a:b").is_err());
+        assert!(sanitize_theme_id("a*b?c").is_err());
+        assert!(sanitize_theme_id("a|b").is_err());
+        assert!(sanitize_theme_id("a<b>c").is_err());
+    }
+
+    #[test]
+    fn rejects_empty_dot_and_control_chars() {
+        assert!(sanitize_theme_id("").is_err());
+        assert!(sanitize_theme_id("   ").is_err());
+        assert!(sanitize_theme_id(".").is_err());
+        assert!(sanitize_theme_id("..").is_err());
+        assert!(sanitize_theme_id("a\u{0007}b").is_err());
+    }
+
+    #[test]
+    fn trims_and_strips_css_suffix() {
+        assert_eq!(sanitize_theme_id("  my-theme.css  ").unwrap(), "my-theme");
+        assert_eq!(sanitize_theme_id("MY-THEME.CSS").unwrap(), "MY-THEME");
+        assert_eq!(sanitize_theme_id("plain").unwrap(), "plain");
+    }
+
+    #[test]
+    fn accepts_chinese_dash_underscore_and_limits_length() {
+        assert_eq!(sanitize_theme_id("水墨_主题-01").unwrap(), "水墨_主题-01");
+        assert!(sanitize_theme_id(&"字".repeat(64)).is_ok());
+        assert!(sanitize_theme_id(&"字".repeat(65)).is_err());
+    }
+
+    #[test]
+    fn create_template_keeps_user_edits() {
+        let dir = TempDir::new();
+        let meta = themes_create_template_in_dir(dir.path()).unwrap();
+        assert_eq!(meta.id, "custom-template");
+        assert!(meta.size > 0);
+
+        let file = dir.path().join("custom-template.css");
+        let template = fs::read_to_string(&file).unwrap();
+        assert!(template.contains("--ui-accent"));
+        assert!(template.contains(".ProseMirror"));
+
+        let edited = ":root { --ui-accent: #123456; }\n";
+        fs::write(&file, edited).unwrap();
+        themes_create_template_in_dir(dir.path()).unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), edited);
+    }
+
+    #[test]
+    fn list_returns_only_css_files() {
+        let dir = TempDir::new();
+        fs::write(dir.path().join("alpha.css"), ":root {}").unwrap();
+        fs::write(dir.path().join("beta.CSS"), ":root {}").unwrap();
+        fs::write(dir.path().join("note.txt"), "ignored").unwrap();
+        fs::create_dir_all(dir.path().join("sub")).unwrap();
+        fs::write(dir.path().join("sub").join("nested.css"), ":root {}").unwrap();
+
+        let list = themes_list_in_dir(dir.path()).unwrap();
+        let ids: Vec<_> = list.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(ids, vec!["alpha", "beta"]);
+        assert!(list.iter().all(|m| m.size > 0));
+    }
+
+    #[test]
+    fn read_returns_content_and_rejects_oversized_css() {
+        let dir = TempDir::new();
+        fs::write(dir.path().join("plain.css"), ":root { --ui-accent: #123456; }").unwrap();
+        assert_eq!(
+            themes_read_in_dir(dir.path(), "plain").unwrap(),
+            ":root { --ui-accent: #123456; }"
+        );
+
+        let big = dir.path().join("big.css");
+        fs::write(&big, vec![b'a'; (THEME_CSS_MAX_BYTES + 1) as usize]).unwrap();
+        let err = themes_read_in_dir(dir.path(), "big").unwrap_err();
+        assert!(err.contains("512 KB"), "unexpected error: {err}");
+    }
+
+    #[test]
+    fn import_copies_css_and_rejects_invalid_sources() {
+        let dir = TempDir::new();
+        let incoming = dir.path().join("incoming");
+        fs::create_dir_all(&incoming).unwrap();
+
+        let src = incoming.join("imported.css");
+        fs::write(&src, ":root { --ui-accent: #abcdef; }").unwrap();
+        let meta = themes_import_to_dir(dir.path(), &src).unwrap();
+        assert_eq!(meta.id, "imported");
+        assert_eq!(
+            fs::read_to_string(dir.path().join("imported.css")).unwrap(),
+            ":root { --ui-accent: #abcdef; }"
+        );
+
+        let txt = incoming.join("note.txt");
+        fs::write(&txt, "not css").unwrap();
+        assert!(themes_import_to_dir(dir.path(), &txt).is_err());
+
+        let big = incoming.join("huge.css");
+        fs::write(&big, vec![b'a'; (THEME_CSS_MAX_BYTES + 1) as usize]).unwrap();
+        let err = match themes_import_to_dir(dir.path(), &big) {
+            Ok(_) => panic!("oversized theme should be rejected"),
+            Err(err) => err,
+        };
+        assert!(err.contains("512 KB"), "unexpected error: {err}");
+
+        assert!(themes_import_to_dir(dir.path(), &incoming.join("missing.css")).is_err());
+    }
+}

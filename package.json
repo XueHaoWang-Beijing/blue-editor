@@ -1,6 +1,6 @@
 {
   "name": "blue-editor",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Blue Editor v1.0 — 极轻极快的中文所见即所得 Markdown 写作与发布台（Tauri 2 + ProseMirror）",
   "private": true,
   "type": "module",
@@ -8,6 +8,8 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
+    "test": "vitest run",
+    "test:watch": "vitest",
     "tauri": "tauri",
     "tauri:build:macos": "tauri build --config src-tauri/tauri.macos.conf.json",
     "tauri:release": "tauri build --config src-tauri/tauri.release.conf.json"
@@ -44,7 +46,9 @@
     "@types/diff-match-patch": "^1.0.36",
     "@types/katex": "^0.16.7",
     "@types/markdown-it": "^14.1.2",
+    "jsdom": "^31.0.1",
     "typescript": "^5.8.2",
-    "vite": "^6.2.2"
+    "vite": "^6.2.2",
+    "vitest": "^5.1.2"
   }
 }

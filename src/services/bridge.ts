@@ -15,6 +15,13 @@ export interface ReadFileResp {
   eol: 'LF' | 'CRLF';
 }
 
+export interface ExternalFileChangeEvent {
+  /** 前端调用 watch_file 时传入的原始路径 */
+  path: string;
+  kind: 'modified' | 'removed';
+  timestamp: number;
+}
+
 export interface DirEntryItem {
   name: string;
   path: string;
@@ -248,6 +255,34 @@ export const bridge = {
   async writeTextFile(path: string, content: string, eol: 'LF' | 'CRLF' = 'LF'): Promise<void> {
     if (!isTauri()) return;
     await invoke('write_text_file', { path, content, eol });
+  },
+
+  /** 监听磁盘文件的外部变更；失败只影响提示，不影响正常编辑 */
+  async watchFile(path: string): Promise<void> {
+    if (!isTauri() || !path) return;
+    try {
+      await invoke('watch_file', { path });
+    } catch {
+      // 监听注册失败时静默跳过
+    }
+  },
+
+  /** 取消监听磁盘文件（不存在时 Rust 侧也安全返回） */
+  async unwatchFile(path: string): Promise<void> {
+    if (!isTauri() || !path) return;
+    try {
+      await invoke('unwatch_file', { path });
+    } catch {
+      // 取消失败不影响后续编辑
+    }
+  },
+
+  /** 订阅 file-external-changed 事件，返回取消函数 */
+  async onExternalFileChanged(
+    cb: (ev: ExternalFileChangeEvent) => void
+  ): Promise<() => void> {
+    if (!isTauri()) return () => {};
+    return listen<ExternalFileChangeEvent>('file-external-changed', (ev) => cb(ev.payload));
   },
 
   async writeBinaryFile(path: string, bytes: Uint8Array): Promise<void> {
@@ -518,7 +553,7 @@ export const bridge = {
 
   /** 当前应用版本（来自 Rust Cargo.toml） */
   async getAppVersion(): Promise<string> {
-    if (!isTauri()) return '1.1.0';
+    if (!isTauri()) return '1.2.0';
     return invoke<string>('get_app_version');
   },
 

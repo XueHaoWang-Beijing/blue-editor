@@ -1,6 +1,6 @@
 [package]
 name = "blue-editor"
-version = "1.1.0"
+version = "1.2.0"
 description = "Blue Editor v1.0 — 极轻极快的中文所见即所得 Markdown 写作与发布台"
 authors = ["betterblue"]
 license = "MIT"
@@ -26,6 +26,7 @@ sha1 = "0.10"
 base64 = "0.22"
 walkdir = "2"
 ureq = { version = "2", features = ["json"] }
+notify = "6"
 
 [target.'cfg(windows)'.dependencies]
 webview2-com = "0.39"

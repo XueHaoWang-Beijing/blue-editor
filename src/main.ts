@@ -4,7 +4,6 @@ import 'katex/dist/katex.min.css';
 import './styles/themes.css';
 import './styles/app.css';
 
-import DiffMatchPatch from 'diff-match-patch';
 import { createBlueEditor } from './editor/createEditor';
 import {
   bridge,
@@ -14,6 +13,7 @@ import {
   type AppSettings,
   type CustomThemeMeta,
   type DirEntryItem,
+  type ExternalFileChangeEvent,
 } from './services/bridge';
 import {
   DEFAULT_DARK_SKIN,
@@ -24,29 +24,35 @@ import {
   type SkinId,
   type ThemeMode,
 } from './styles/skins';
-import { iconSvg, type IconName } from './utils/icons';
+import { iconSvg } from './utils/icons';
 import { editorJsonToMarkdown, markdownToCleanHtml } from './services/markdown';
 import {
-  buildPlatformHtml,
-  buildPrintHtml,
-  buildStandaloneHtml,
-  copyRichHtml,
-  exportDocxBytes,
-  renderQuoteCard,
-  type PublishPlatform,
-  type PublishThemeKey,
-} from './services/publish';
-import { applyCnTypographyToEditor, countDocumentWords } from './services/typography';
+  initPublishDialog,
+  openPublishDialog,
+  handleExportDocx,
+  handleExportHtml,
+  handleExportPdf,
+  bindPublishDialogEvents,
+} from './ui/publishDialog';
 import {
-  checkForUpdates,
-  checkGithubOnly,
-  installAutoUpdate,
-  relaunchApp,
-  onManualDownloadProgress,
-  formatAssetSize,
-  type UpdateInfo,
-  type UpdateProgress,
-} from './services/updater';
+  initHistoryDialog,
+  openHistoryDialog,
+  renderDiffHtml,
+  bindHistoryDialogEvents,
+} from './ui/historyDialog';
+import {
+  initUpdateDialog,
+  openUpdateDialog,
+  checkUpdatesSilently,
+  fmtVer,
+  bindUpdateDialogEvents,
+} from './ui/updateDialog';
+import {
+  initHelpDialog,
+  openHelpDialog,
+  bindHelpDialogEvents,
+} from './ui/helpDialog';
+import { applyCnTypographyToEditor, countDocumentWords } from './services/typography';
 
 interface DocTab {
   id: string;
@@ -56,6 +62,8 @@ interface DocTab {
   dirty: boolean;
   eol: 'LF' | 'CRLF';
   scrollTop?: number;
+  /** 外部文件已变更但本地有未保存改动时的冲突状态 */
+  externalChange?: 'modified' | 'removed' | null;
 }
 
 const WELCOME_MD = `# 欢迎使用 Blue Editor v1.0
@@ -114,6 +122,8 @@ const dirname = (p: string): string => p.replace(/[\\/][^\\/]+$/, '');
 let settings: AppSettings = {};
 let tabs: DocTab[] = [];
 let activeTabId = '';
+// 已监听的外部文件路径 → 引用计数，保证多个标签共用同一路径时只注册一次
+const watchRefs = new Map<string, { path: string; count: number }>();
 let sourceMode = false;
 let splitOpen = false;
 let focusMode = false;
@@ -129,17 +139,10 @@ let toastTimer: number | undefined;
 let findHits: Array<{ from: number; to: number }> = [];
 let findIdx = -1;
 
-// 版本历史状态
-let histSelectedTs: number | null = null;
-
 // AI 副驾状态
 let aiSelectionRange: { from: number; to: number } | null = null;
 let aiOriginalText = '';
 let aiResultText = '';
-
-// 在线更新状态
-let pendingUpdate: UpdateInfo | null = null;
-let updBusy = false;
 
 // 自定义 CSS 主题与皮肤模式状态
 let customThemes: CustomThemeMeta[] = [];
@@ -345,6 +348,64 @@ const blueEd = createBlueEditor({
   onOpenCard: (text) => openPublishDialog('card', text),
   onOpenLink: (href) => void handleOpenLink(href),
   onToast: showToast,
+});
+
+// 弹窗模块只拿到 getter / 动作，不反向依赖本文件
+initPublishDialog({
+  getMarkdown: () => getCurrentMarkdown(),
+  getActiveTab: () => getActiveTab(),
+  getSelectionText: () => {
+    const { from, to, empty } = blueEd.editor.state.selection;
+    return empty ? '' : blueEd.editor.state.doc.textBetween(from, to, '\n');
+  },
+  getEditorText: () => blueEd.editor.getText(),
+  getEditorJson: () => blueEd.editor.getJSON(),
+  getEditorDom: () => blueEd.editor.view.dom as HTMLElement,
+  isSourceMode: () => sourceMode,
+  getFallbackSkin: () => settings.skin,
+  showToast,
+});
+
+initHistoryDialog({
+  getActiveTab: () => getActiveTab(),
+  getMarkdown: () => getCurrentMarkdown(),
+  setEditorMarkdown: (md) => blueEd.setMarkdown(md),
+  onRestored: (content) => {
+    const tab = getActiveTab();
+    if (!tab) return;
+    tab.content = content;
+    tab.dirty = true;
+    renderTabBar();
+  },
+  showToast,
+  showConfirmDialog,
+});
+
+initUpdateDialog({
+  getSettings: () => settings,
+  setSettings: (patch) => Object.assign(settings, patch),
+  showToast,
+});
+
+initHelpDialog({
+  toggleSourceMode,
+  toggleSplitPane,
+  openFindBar,
+  setFocusMode,
+  isFocusMode: () => focusMode,
+  setTypewriterMode,
+  isTypewriterMode: () => typewriterMode,
+  stepEditorFontSize,
+  runCnTypography,
+  toggleSidebar,
+  toggleEditorFullWidth,
+  openPublishDialog,
+  openSettingsDialog,
+  createTab: () => createTab({ title: '未命名.md', content: '' }),
+  switchSidebarPane,
+  openCmdPalette,
+  openHistoryDialog,
+  openUpdateDialog,
 });
 
 // ---------- 平台标识与无边框桌面窗口控制 ----------
@@ -1523,6 +1584,7 @@ function activateTab(id: string): void {
   renderTabBar();
   refreshWordsAndOutline();
   syncSplitPane();
+  refreshExternalBanner();
   if (tab.path) {
     const dir = dirname(tab.path);
     if (!workspaceDir) void setWorkspaceDir(dir);
@@ -1549,6 +1611,7 @@ function createTab(opts: { title?: string; path?: string | null; content?: strin
     scrollTop: 0,
   };
   tabs.push(tab);
+  retainWatch(tab.path);
   activeTabId = tab.id;
   if (sourceMode) {
     const srcEl = $<HTMLTextAreaElement>('source-editor');
@@ -1561,6 +1624,7 @@ function createTab(opts: { title?: string; path?: string | null; content?: strin
   renderTabBar();
   refreshWordsAndOutline();
   syncSplitPane();
+  refreshExternalBanner();
   return tab;
 }
 
@@ -1737,6 +1801,7 @@ async function closeTab(id: string): Promise<void> {
   if (curIdx === -1) return;
   void bridge.draftClear(tab.id);
   tabs.splice(curIdx, 1);
+  void releaseWatch(tab.path);
   if (!tabs.length) {
     createTab({ title: '未命名.md', content: '' });
     return;
@@ -1786,13 +1851,20 @@ async function saveActiveTab(saveAs = false): Promise<boolean> {
     if (!picked) return false;
     targetPath = picked;
   }
+  const oldPath = tab.path;
   try {
     await bridge.writeTextFile(targetPath, tab.content, tab.eol);
+    if (oldPath !== targetPath) {
+      retainWatch(targetPath);
+      await releaseWatch(oldPath);
+    }
     tab.path = targetPath;
     tab.title = basename(targetPath);
     tab.dirty = false;
+    tab.externalChange = null;
     void bridge.draftClear(tab.id);
     renderTabBar();
+    refreshExternalBanner();
     showToast(`已保存 ${tab.title}`);
     if (!workspaceDir) void setWorkspaceDir(dirname(targetPath));
     else void refreshFileTree();
@@ -1890,6 +1962,184 @@ function replacePathPrefix(fullPath: string, oldDir: string, newDir: string): st
   const rest = normFull.slice(normOld.length);
   const sep = newDir.includes('\\') ? '\\' : '/';
   return `${normNew}${rest}`.replace(/[\\/]/g, sep);
+}
+
+// ---------- 外部文件变更：监听引用计数与冲突横幅 ----------
+function retainWatch(path: string | null): void {
+  if (!path) return;
+  const key = normPath(path);
+  const cur = watchRefs.get(key);
+  if (cur) {
+    cur.count += 1;
+    return;
+  }
+  watchRefs.set(key, { path, count: 1 });
+  void bridge.watchFile(path);
+}
+
+async function releaseWatch(path: string | null): Promise<void> {
+  if (!path) return;
+  const key = normPath(path);
+  const cur = watchRefs.get(key);
+  if (!cur) return;
+  cur.count -= 1;
+  if (cur.count > 0) return;
+  watchRefs.delete(key);
+  await bridge.unwatchFile(cur.path);
+}
+
+function refreshExternalBanner(): void {
+  const banner = document.getElementById('external-change-banner');
+  if (!banner) return;
+  const tab = getActiveTab();
+  const kind = tab?.externalChange;
+  if (!kind) {
+    banner.classList.add('hidden');
+    return;
+  }
+  banner.classList.remove('hidden');
+  banner.dataset.kind = kind;
+  $('external-change-text').textContent =
+    kind === 'removed'
+      ? `「${tab.title}」在磁盘上已被外部移动或删除`
+      : `「${tab.title}」在外部被修改，当前文档有未保存改动`;
+  $('ext-btn-primary').textContent = kind === 'removed' ? '重新保存' : '加载磁盘版本';
+  $('ext-btn-diff').classList.toggle('hidden', kind === 'removed');
+}
+
+/** 用磁盘内容静默替换标签内容；激活标签保留当前滚动位置 */
+function applyDiskContent(tab: DocTab, content: string, eol: 'LF' | 'CRLF', toast: boolean): void {
+  const isActive = tab.id === activeTabId;
+  const srcEl = $<HTMLTextAreaElement>('source-editor');
+  const scroll = isActive
+    ? sourceMode
+      ? srcEl.scrollTop
+      : $('wysiwyg-scroll').scrollTop
+    : tab.scrollTop ?? 0;
+
+  tab.content = content;
+  tab.eol = eol;
+  tab.dirty = false;
+  tab.externalChange = null;
+
+  if (isActive) {
+    tab.scrollTop = scroll;
+    if (sourceMode) {
+      srcEl.value = content;
+      srcEl.scrollTop = scroll;
+      $('stat-perf').textContent = '源码模式';
+    } else {
+      const ms = blueEd.setMarkdown(content, scroll);
+      $('stat-perf').textContent = `渲染 ${ms} ms`;
+    }
+    refreshWordsAndOutline();
+    syncSplitPane();
+    refreshExternalBanner();
+    requestAnimationFrame(() => {
+      if (sourceMode) srcEl.scrollTop = scroll;
+      else $('wysiwyg-scroll').scrollTop = scroll;
+    });
+  }
+  renderTabBar();
+  if (toast) showToast(`「${tab.title}」已在外部更新，已自动刷新`);
+}
+
+async function handleExternalFileChange(ev: ExternalFileChangeEvent): Promise<void> {
+  const key = normPath(ev.path);
+  const matched = tabs.filter((t) => t.path && normPath(t.path) === key);
+  if (!matched.length) return;
+
+  for (const tab of matched) {
+    if (ev.kind === 'removed') {
+      // 文件已不在磁盘：保留用户内容，标脏提醒重新保存
+      tab.externalChange = 'removed';
+      tab.dirty = true;
+      renderTabBar();
+      if (tab.id === activeTabId) refreshExternalBanner();
+      continue;
+    }
+
+    if (tab.dirty) {
+      // 绝不覆盖未保存内容，只提示冲突
+      tab.externalChange = 'modified';
+      if (tab.id === activeTabId) refreshExternalBanner();
+      continue;
+    }
+
+    try {
+      const res = await bridge.readTextFile(tab.path!);
+      if (!tabs.includes(tab)) continue;
+      // 读盘期间用户可能开始输入，再确认一次，绝不覆盖新的未保存内容
+      if (tab.dirty) {
+        tab.externalChange = 'modified';
+        if (tab.id === activeTabId) refreshExternalBanner();
+        continue;
+      }
+      const current = tab.id === activeTabId ? getCurrentMarkdown() : tab.content;
+      if (res.content === current) {
+        if (tab.externalChange) {
+          tab.externalChange = null;
+          if (tab.id === activeTabId) refreshExternalBanner();
+        }
+        continue;
+      }
+      applyDiskContent(tab, res.content, res.eol, tab.id === activeTabId);
+    } catch {
+      // 可能刚好被删除或暂时不可读，等下一轮事件再判断
+    }
+  }
+}
+
+async function loadDiskVersion(): Promise<void> {
+  const tab = getActiveTab();
+  if (!tab?.path) return;
+  if (tab.dirty) {
+    try {
+      await bridge.historySnap(tab.path, getCurrentMarkdown());
+    } catch {
+      // 留档失败不阻断加载
+    }
+  }
+  try {
+    const res = await bridge.readTextFile(tab.path);
+    applyDiskContent(tab, res.content, res.eol, false);
+    showToast('已加载磁盘最新版本');
+  } catch (err) {
+    showToast(`读取磁盘版本失败: ${err}`);
+  }
+}
+
+async function showExternalConflictDiff(): Promise<void> {
+  const tab = getActiveTab();
+  if (!tab?.path) return;
+  try {
+    const disk = await bridge.readTextFile(tab.path);
+    $('conflict-title').textContent = `「${tab.title}」外部变更对比`;
+    // 红色为磁盘版本，绿色为当前未保存内容
+    renderDiffHtml($('conflict-diff'), disk.content, getCurrentMarkdown());
+    $<HTMLDialogElement>('conflict-dialog').showModal();
+  } catch (err) {
+    showToast(`读取磁盘版本失败: ${err}`);
+  }
+}
+
+function bindExternalChangeBanner(): void {
+  $('ext-btn-primary').addEventListener('click', () => {
+    const tab = getActiveTab();
+    if (tab?.externalChange === 'removed') void saveActiveTab(false);
+    else void loadDiskVersion();
+  });
+  $('ext-btn-diff').addEventListener('click', () => void showExternalConflictDiff());
+  $('ext-btn-ignore').addEventListener('click', () => {
+    const tab = getActiveTab();
+    if (!tab) return;
+    tab.externalChange = null;
+    refreshExternalBanner();
+  });
+  $('conflict-btn-load').addEventListener('click', async () => {
+    $<HTMLDialogElement>('conflict-dialog').close();
+    await loadDiskVersion();
+  });
 }
 
 function validateFileName(raw: string): string | null {
@@ -2211,6 +2461,12 @@ function startInlineTreeRename(itemPath: string, kind: 'file' | 'dir'): void {
       return;
     }
     settled = true;
+    const affected = tabs.filter((tab) =>
+      tab.path ? (kind === 'file' ? isSamePath(tab.path, itemPath) : isPathInside(tab.path, itemPath)) : false
+    );
+    // 重命名前先撤销监听，避免系统把旧路径的删除事件误报成外部改动
+    await Promise.all(affected.map((tab) => releaseWatch(tab.path)));
+    let watchesRestored = false;
     try {
       const newPath = await bridge.renameItem(itemPath, nextName);
       if (kind === 'file') {
@@ -2233,12 +2489,15 @@ function startInlineTreeRename(itemPath: string, kind: 'file' | 'dir'): void {
           }
         }
       }
+      for (const tab of affected) retainWatch(tab.path);
+      watchesRestored = true;
       dirCache.clear();
       setTreeSelection(newPath, kind);
       renderTabBar();
       await refreshFileTree();
       showToast(`已重命名为 ${basename(newPath)}`);
     } catch (renameErr) {
+      if (!watchesRestored) for (const tab of affected) retainWatch(tab.path);
       input.replaceWith(nameSpan);
       showToast(`重命名失败: ${renameErr}`);
     }
@@ -2284,8 +2543,16 @@ async function deleteTreeItem(itemPath: string, kind: 'file' | 'dir'): Promise<v
   });
   if (choice !== 'primary') return;
 
+  const affected = tabs.filter((tab) =>
+    tab.path ? (kind === 'dir' ? isPathInside(tab.path, itemPath) : isSamePath(tab.path, itemPath)) : false
+  );
+  // 内部删除前先撤销监听，避免把主动删除误报成外部移除
+  await Promise.all(affected.map((tab) => releaseWatch(tab.path)));
+  let deleted = false;
+
   try {
     await bridge.deleteItem(itemPath);
+    deleted = true;
     if (kind === 'dir') {
       for (const p of [...expandedDirs]) {
         if (isPathInside(p, itemPath)) expandedDirs.delete(p);
@@ -2304,6 +2571,7 @@ async function deleteTreeItem(itemPath: string, kind: 'file' | 'dir'): Promise<v
         toCloseIds.push(tab.id);
       } else {
         tab.path = null;
+        tab.externalChange = null;
       }
     }
     for (const id of toCloseIds) {
@@ -2321,6 +2589,7 @@ async function deleteTreeItem(itemPath: string, kind: 'file' | 'dir'): Promise<v
       activateTab(next.id);
     } else {
       renderTabBar();
+      refreshExternalBanner();
     }
 
     if (selectedTreePath && isPathInside(selectedTreePath, itemPath)) {
@@ -2330,6 +2599,7 @@ async function deleteTreeItem(itemPath: string, kind: 'file' | 'dir'): Promise<v
     await refreshFileTree();
     showToast(`已删除 ${itemName}`);
   } catch (err) {
+    if (!deleted) for (const tab of affected) retainWatch(tab.path);
     showToast(`删除失败: ${err}`);
   }
 }
@@ -2709,227 +2979,6 @@ function renderCmdList(query: string): void {
   syncCmdPreviewAtSelection();
 }
 
-// ---------- 一稿多发 / 金句卡片 / 免 Pandoc Word 导出 ----------
-function renderCardSkinPicker(activeCardSkin: SkinId): void {
-  const picker = $('card-skin-picker');
-  const hidden = $<HTMLInputElement>('card-skin');
-  const safeSkin = migrateSkinId(activeCardSkin);
-  hidden.value = safeSkin;
-  picker.innerHTML = '';
-  for (const s of SKINS) {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    const on = s.id === safeSkin;
-    btn.className = `card-skin-opt${on ? ' active' : ''}`;
-    btn.dataset.cardSkin = s.id;
-    btn.setAttribute('role', 'radio');
-    btn.setAttribute('aria-checked', String(on));
-    btn.title = `${s.name} · ${s.desc}`;
-    btn.innerHTML = `<span class="card-skin-swatch" style="background:linear-gradient(135deg, ${s.preview.bg} 50%, ${s.preview.accent} 50%)"></span><span>${s.name}</span>`;
-    btn.addEventListener('click', () => {
-      hidden.value = s.id;
-      picker.querySelectorAll<HTMLElement>('.card-skin-opt').forEach((b) => {
-        const active = b.dataset.cardSkin === s.id;
-        b.classList.toggle('active', active);
-        b.setAttribute('aria-checked', String(active));
-      });
-      refreshCardCanvas();
-    });
-    picker.appendChild(btn);
-  }
-}
-
-function openPublishDialog(initialTab: 'wechat' | 'card' | 'export' = 'wechat', seedText?: string): void {
-  const dlg = $<HTMLDialogElement>('publish-dialog');
-  switchPublishTab(initialTab);
-  refreshPublishPreview();
-
-  const cardTextEl = $<HTMLTextAreaElement>('card-text');
-  const cardAuthorEl = $<HTMLInputElement>('card-author');
-  const { from, to, empty } = blueEd.editor.state.selection;
-  const selected = seedText || (!empty ? blueEd.editor.state.doc.textBetween(from, to, '\n') : '');
-  const fallback = blueEd.editor.getText().split('\n').find((l) => l.trim().length > 8) || '';
-  cardTextEl.value = (selected || fallback).trim().slice(0, 300);
-  cardAuthorEl.value = `《${getActiveTab().title.replace(/\.[^.]+$/, '')}》`;
-  renderCardSkinPicker(migrateSkinId(document.documentElement.dataset.skin || settings.skin));
-  refreshCardCanvas();
-
-  dlg.showModal();
-}
-
-function switchPublishTab(name: 'wechat' | 'card' | 'export'): void {
-  document.querySelectorAll('.ptab').forEach((btn) => {
-    const active = (btn as HTMLElement).dataset.pub === name;
-    btn.classList.toggle('active', active);
-    btn.setAttribute('aria-selected', String(active));
-  });
-  $('pub-pane-wechat').classList.toggle('hidden', name !== 'wechat');
-  $('pub-pane-card').classList.toggle('hidden', name !== 'card');
-  $('pub-pane-export').classList.toggle('hidden', name !== 'export');
-}
-
-function refreshPublishPreview(): void {
-  const platform = $<HTMLSelectElement>('pub-platform').value as PublishPlatform;
-  const themeKey = $<HTMLSelectElement>('pub-theme').value as PublishThemeKey;
-  const { html } = buildPlatformHtml(getCurrentMarkdown(), platform, themeKey);
-  $('pub-preview').innerHTML = html;
-}
-
-function refreshCardCanvas(): void {
-  renderQuoteCard(
-    $<HTMLCanvasElement>('card-canvas'),
-    $<HTMLTextAreaElement>('card-text').value,
-    $<HTMLInputElement>('card-author').value,
-    $<HTMLInputElement>('card-skin').value
-  );
-}
-
-async function handleExportDocx(): Promise<void> {
-  const tab = getActiveTab();
-  const defName = tab.title.replace(/\.[^.]+$/, '') + '.docx';
-  const picked = await bridge.pickSaveFile(defName, 'Word 文档', ['docx']);
-  if (!picked && '__TAURI_INTERNALS__' in window) return;
-  try {
-    const bytes = await exportDocxBytes(blueEd.editor.getJSON());
-    await bridge.writeBinaryFile(picked || defName, bytes);
-    showToast('Word (.docx) 导出完成，无需 Pandoc！');
-  } catch (err) {
-    showToast(`导出 Word 失败: ${err}`);
-  }
-}
-
-function showExportProgress(title: string, percent: number, text: string): void {
-  const dlg = $<HTMLDialogElement>('progress-dialog');
-  $('prog-title').textContent = title;
-  $('prog-text').textContent = text;
-  const pct = Math.max(0, Math.min(100, Math.round(percent)));
-  $('prog-fill').style.width = `${pct}%`;
-  $('prog-pct').textContent = `${pct}%`;
-  if (!dlg.open) dlg.showModal();
-}
-
-function hideExportProgress(): void {
-  const dlg = $<HTMLDialogElement>('progress-dialog');
-  if (dlg.open) dlg.close();
-}
-
-async function handleExportPdf(): Promise<void> {
-  const pubDlg = $<HTMLDialogElement>('publish-dialog');
-  if (pubDlg.open) pubDlg.close();
-
-  // macOS 无 Windows 专属的离屏 WebView2 打印能力，改走系统打印面板另存 PDF
-  if (isMac()) {
-    showToast('请在打印窗口左下角选择「PDF → 存储为 PDF」（建议取消页眉页脚）');
-    window.setTimeout(() => window.print(), 80);
-    return;
-  }
-
-  const tab = getActiveTab();
-  const defName = tab.title.replace(/\.[^.]+$/, '') + '.pdf';
-  // 先选保存路径，再开进度框：取消时不闪进度条，保存框也不遮挡进度框
-  const picked = await bridge.pickSaveFile(defName, 'PDF 文档', ['pdf']);
-  if (!picked && '__TAURI_INTERNALS__' in window) return;
-
-  showExportProgress('正在导出 PDF', 12, '正在整理正文、代码高亮与公式…');
-  const unlisten = await bridge.onExportProgress((p) => {
-    showExportProgress('正在导出 PDF', p.percent, p.text);
-  });
-  try {
-    await new Promise((r) => setTimeout(r, 40));
-    const editorDom = sourceMode ? null : (blueEd.editor.view.dom as HTMLElement);
-    const html = await buildPrintHtml(tab.title, getCurrentMarkdown(), tab.path, editorDom);
-    await bridge.exportPdf(html, picked || defName);
-    showExportProgress('正在导出 PDF', 100, 'PDF 导出完成');
-    await new Promise((r) => setTimeout(r, 260));
-    hideExportProgress();
-    showToast(`无页眉页脚 PDF 已保存：${basename(picked || defName)}`);
-  } catch (err) {
-    hideExportProgress();
-    showToast(`PDF 导出失败: ${err}`);
-  } finally {
-    unlisten();
-  }
-}
-
-async function handleExportHtml(): Promise<void> {
-  const tab = getActiveTab();
-  const defName = tab.title.replace(/\.[^.]+$/, '') + '.html';
-  const picked = await bridge.pickSaveFile(defName, 'HTML 网页', ['html']);
-  if (!picked && '__TAURI_INTERNALS__' in window) return;
-  try {
-    const html = await buildStandaloneHtml(tab.title, getCurrentMarkdown(), tab.path);
-    await bridge.writeBinaryFile(picked || defName, new TextEncoder().encode(html));
-    showToast('单文件 HTML 导出完成');
-  } catch (err) {
-    showToast(`导出 HTML 失败: ${err}`);
-  }
-}
-
-// ---------- 版本时光机 ----------
-async function openHistoryDialog(): Promise<void> {
-  const tab = getActiveTab();
-  if (!tab?.path) {
-    showToast('未命名文档暂无版本时光机（保存后自动开始记录）');
-    return;
-  }
-  const dlg = $<HTMLDialogElement>('history-dialog');
-  const listEl = $('hist-list');
-  const diffEl = $('hist-diff');
-  listEl.innerHTML = '';
-  diffEl.innerHTML = '';
-  histSelectedTs = null;
-
-  const snaps = await bridge.historyList(tab.path);
-  if (!snaps.length) {
-    diffEl.innerHTML = '<div class="empty-tip">暂无历史快照。每次保存时会自动留档。</div>';
-  } else {
-    snaps.forEach((s, idx) => {
-      const div = document.createElement('div');
-      div.className = 'hist-item';
-      div.innerHTML = `<div>${new Date(s.ts).toLocaleString()}</div><div class="muted-tip">${(s.size / 1024).toFixed(1)} KB${idx === 0 ? ' · 最新' : ''}</div>`;
-      div.addEventListener('click', () => void selectHistorySnap(tab.path!, s.ts, div));
-      listEl.appendChild(div);
-    });
-    const first = listEl.firstElementChild as HTMLElement | null;
-    if (first) void selectHistorySnap(tab.path, snaps[0].ts, first);
-  }
-  dlg.showModal();
-}
-
-function renderDiffHtml(container: HTMLElement, oldText: string, newText: string): void {
-  const dmp = new DiffMatchPatch();
-  const { chars1, chars2, lineArray } = dmp.diff_linesToChars_(oldText, newText);
-  const diffs = dmp.diff_main(chars1, chars2, false);
-  dmp.diff_charsToLines_(diffs, lineArray);
-  container.innerHTML = '';
-  let hasRows = false;
-  for (const [op, text] of diffs) {
-    for (const line of text.split('\n')) {
-      if (!line) continue;
-      hasRows = true;
-      const row = document.createElement('div');
-      row.className = `dl ${op === 1 ? 'add' : op === -1 ? 'del' : 'same'}`;
-      row.textContent = `${op === 1 ? '+ ' : op === -1 ? '- ' : '  '}${line}`;
-      container.appendChild(row);
-    }
-  }
-  if (!hasRows) {
-    container.innerHTML = '<div class="empty-tip">与当前文档内容完全一致</div>';
-  }
-}
-
-async function selectHistorySnap(docPath: string, ts: number, itemEl: HTMLElement): Promise<void> {
-  histSelectedTs = ts;
-  $('hist-list').querySelectorAll('.hist-item').forEach((el) => el.classList.remove('sel'));
-  itemEl.classList.add('sel');
-  try {
-    const snapText = await bridge.historyRead(docPath, ts);
-    renderDiffHtml($('hist-diff'), snapText, getCurrentMarkdown());
-  } catch (err) {
-    $('hist-diff').innerHTML = `<div class="empty-tip">读取快照失败: ${err}</div>`;
-  }
-}
-
 // ---------- AI 写作副驾（可选、默认关闭、红绿 Diff 审阅） ----------
 const AI_PROMPTS: Record<string, string> = {
   polish: '你是资深中文编辑。请润色以下文字，使其更流畅、精准、有表现力，保留原意和格式，直接输出改写后的文本，不要额外解释。',
@@ -2998,255 +3047,6 @@ async function runAiGenerate(): Promise<void> {
   }
 }
 
-// ---------- 在线更新：双保险通道弹窗 ----------
-/** 去掉可能重复的前导 v/V，统一用于比较与持久化 */
-function normalizeVer(v?: string | null): string {
-  return (v || '').trim().replace(/^[vV]+/, '');
-}
-
-/** 统一展示为单个前导 v 的版本号，避免出现 vv0.5.6 */
-function fmtVer(v?: string | null): string {
-  const clean = normalizeVer(v);
-  return clean ? `v${clean}` : '—';
-}
-
-/** 下载或安装进行中锁定弹窗防误关闭 */
-function setUpdateDialogLocked(locked: boolean): void {
-  const dlg = $<HTMLDialogElement>('update-dialog');
-  dlg.setAttribute('closedby', locked ? 'none' : 'any');
-  ['upd-primary', 'upd-manual', 'upd-recheck', 'upd-skip', 'upd-later'].forEach((id) => {
-    $<HTMLButtonElement>(id).disabled = locked;
-  });
-  const closeBtn = dlg.querySelector<HTMLButtonElement>('[data-close-dialog="update-dialog"]');
-  if (closeBtn) closeBtn.disabled = locked;
-}
-
-function setUpdateProgress(p: UpdateProgress): void {
-  $('upd-progress').classList.remove('hidden');
-  const pct = Math.max(0, Math.min(100, Math.round(p.percent)));
-  $<HTMLElement>('upd-prog-fill').style.width = `${pct}%`;
-  $('upd-prog-text').textContent = p.text || '正在处理…';
-  $('upd-prog-pct').textContent = `${pct}%`;
-}
-
-function hideUpdateProgress(): void {
-  $('upd-progress').classList.add('hidden');
-  $<HTMLElement>('upd-prog-fill').style.width = '0%';
-}
-
-/** 渲染更新弹窗内容（两种通道共用） */
-function renderUpdateDialog(info: UpdateInfo, checking = false): void {
-  pendingUpdate = info;
-  const curText = fmtVer(info.currentVersion);
-  const latestText = fmtVer(info.latestVersion);
-  $('upd-current').textContent = curText;
-  $('upd-latest').textContent = latestText;
-
-  const isUpToDate = !checking && !info.hasUpdate && Boolean(normalizeVer(info.latestVersion));
-  $('upd-title').textContent = checking
-    ? '正在检查在线更新'
-    : info.hasUpdate
-      ? '发现新版本'
-      : isUpToDate
-        ? '当前已是最新版本'
-        : '更新检查';
-
-  // 已是最新版本时不展示更旧版本的发布日志，避免误导
-  const notesHtml = checking
-    ? '<p>正在检查自动更新与 GitHub Releases…</p>'
-    : info.hasUpdate || !isUpToDate
-      ? markdownToCleanHtml(info.releaseNotes || '')
-      : '';
-  $('upd-notes').innerHTML = notesHtml;
-
-  const channel = $('upd-channel');
-  channel.classList.toggle('hidden', !info.hasUpdate);
-  channel.textContent = info.mode === 'auto' ? '自动更新' : '手动更新兜底';
-
-  const reason = $('upd-reason');
-  const reasonText = info.hasUpdate
-    ? info.downgradeReason || ''
-    : isUpToDate
-      ? `当前版本 ${curText} 已是最新（远端最新正式版 ${latestText}），无需更新。`
-      : '';
-  reason.classList.toggle('hidden', !reasonText);
-  reason.textContent = reasonText;
-
-  $<HTMLInputElement>('upd-auto-check').checked = settings.autoCheckUpdate !== false;
-
-  const show = (id: string, on: boolean) => $(id).classList.toggle('hidden', !on);
-  const skip = $('upd-skip');
-  const site = $('upd-site');
-  const manual = $('upd-manual');
-  const recheck = $('upd-recheck');
-  const primary = $<HTMLButtonElement>('upd-primary');
-  const later = $('upd-later');
-
-  if (checking) {
-    show('upd-primary', false);
-    show('upd-skip', false);
-    show('upd-manual', false);
-    show('upd-recheck', false);
-    show('upd-site', false);
-    show('upd-later', true);
-  } else if (info.hasUpdate) {
-    show('upd-later', true);
-    show('upd-site', true);
-    show('upd-recheck', false);
-    show('upd-skip', true);
-    skip.textContent = `跳过 ${latestText}`;
-    if (info.mode === 'auto') {
-      primary.textContent = '立即自动更新';
-      primary.onclick = () => void runAutoUpdate();
-      show('upd-primary', true);
-      show('upd-manual', true);
-      manual.textContent = '改用手动下载更新';
-      manual.onclick = () => {
-        if (updBusy) return;
-        // 强制只走方案 2，避免再次回到自动通道；自动安装失败时也能一键切到这里
-        void checkGithubOnly('已按你的选择切换至手动更新通道').then((res) => renderUpdateDialog(res));
-      };
-    } else {
-      show('upd-primary', Boolean(info.downloadUrl));
-      if (info.downloadUrl) {
-        primary.textContent = `应用内下载并运行安装包${info.assetSize ? ` (${formatAssetSize(info.assetSize)})` : ''}`;
-        primary.onclick = () => void runManualDownload(info);
-      }
-      show('upd-manual', false);
-    }
-    site.onclick = () => void bridge.openExternal(info.htmlUrl);
-    skip.onclick = () => {
-      const normLatest = normalizeVer(info.latestVersion);
-      settings.skipUpdateVersion = normLatest;
-      void bridge.settingsSet({ skipUpdateVersion: normLatest });
-      $('btn-version').classList.remove('has-update');
-      $<HTMLDialogElement>('update-dialog').close();
-      showToast(`已跳过 ${latestText}，下次不再提醒`);
-    };
-  } else {
-    // 已是最新 / 离线：清爽状态，仍提供发布页与重新检查
-    show('upd-primary', false);
-    show('upd-skip', false);
-    show('upd-manual', false);
-    show('upd-recheck', true);
-    show('upd-site', true);
-    show('upd-later', true);
-    site.onclick = () => void bridge.openExternal(info.htmlUrl);
-    recheck.onclick = () => void openUpdateDialog(true);
-  }
-  later.onclick = () => {
-    if (!updBusy) $<HTMLDialogElement>('update-dialog').close();
-  };
-  hideUpdateProgress();
-}
-
-/** 启动后纯后台静默检查更新：绝不自动弹出模态框打断写作 */
-async function checkUpdatesSilently(): Promise<void> {
-  if (updBusy) return;
-  try {
-    const info = await checkForUpdates();
-    const normLatest = normalizeVer(info.latestVersion);
-    const normSkip = normalizeVer(settings.skipUpdateVersion);
-    const shouldNotify = info.hasUpdate && (!normSkip || normLatest !== normSkip);
-    $('btn-version').classList.toggle('has-update', shouldNotify);
-    if (shouldNotify) {
-      pendingUpdate = info;
-      showToast(`发现新版本 ${fmtVer(info.latestVersion)}，点击底部版本号查看`);
-    }
-  } catch {
-    // 后台静默检查失败时不打扰用户
-  }
-}
-
-/** 手动打开更新弹窗检查（无视跳过版本） */
-async function openUpdateDialog(force = true): Promise<void> {
-  const dlg = $<HTMLDialogElement>('update-dialog');
-  if (updBusy) return;
-  updBusy = true;
-  const curVer = await bridge.getAppVersion().catch(() => '1.0.1');
-  renderUpdateDialog(
-    {
-      mode: 'manual',
-      currentVersion: curVer,
-      latestVersion: '',
-      hasUpdate: false,
-      releaseName: '',
-      releaseNotes: '',
-      publishedAt: '',
-      htmlUrl: 'https://github.com/betterblueblue/blue-editor/releases',
-    },
-    true
-  );
-  if (!dlg.open) dlg.showModal();
-  try {
-    let info = await checkForUpdates();
-    const normLatest = normalizeVer(info.latestVersion);
-    const normSkip = normalizeVer(settings.skipUpdateVersion);
-    if (!force && info.hasUpdate && normSkip && normLatest === normSkip) {
-      info = { ...info, hasUpdate: false, releaseNotes: `已跳过 ${fmtVer(info.latestVersion)}，你可随时点击版本号重新检查。` };
-    }
-    renderUpdateDialog(info);
-    $('btn-version').classList.toggle('has-update', info.hasUpdate && (!normSkip || normLatest !== normSkip));
-  } catch {
-    // checkForUpdates 内部已做友好降级，这里只兜底
-    renderUpdateDialog({
-      mode: 'manual',
-      currentVersion: curVer,
-      latestVersion: '',
-      hasUpdate: false,
-      releaseName: '',
-      releaseNotes: '检查更新时出现问题，请稍后重试。',
-      publishedAt: '',
-      htmlUrl: 'https://github.com/betterblueblue/blue-editor/releases',
-    });
-  } finally {
-    updBusy = false;
-  }
-}
-
-/** 自动更新通道：下载安装 + 重启 */
-async function runAutoUpdate(): Promise<void> {
-  if (!pendingUpdate?.autoUpdate || updBusy) return;
-  updBusy = true;
-  setUpdateDialogLocked(true);
-  try {
-    await installAutoUpdate(pendingUpdate.autoUpdate, setUpdateProgress);
-    setUpdateProgress({ percent: 100, text: '安装完成，正在重启应用…' });
-    await new Promise((r) => setTimeout(r, 500));
-    await relaunchApp();
-  } catch (err) {
-    // 安装失败：保留弹窗并自动切到方案 2 手动兜底
-    setUpdateProgress({ percent: 0, text: '自动更新安装失败' });
-    showToast(`自动更新失败：${err}`);
-    const fallback = await checkGithubOnly('自动更新安装失败，已为你切换至手动更新通道');
-    renderUpdateDialog(fallback);
-  } finally {
-    updBusy = false;
-    setUpdateDialogLocked(false);
-  }
-}
-
-/** 手动更新通道：应用内下载并拉起安装包 */
-async function runManualDownload(info: UpdateInfo): Promise<void> {
-  if (!info.downloadUrl || !info.assetName || updBusy) return;
-  updBusy = true;
-  setUpdateDialogLocked(true);
-  setUpdateProgress({ percent: 0, text: '正在准备下载…' });
-  const unlisten = await onManualDownloadProgress(setUpdateProgress);
-  try {
-    const result = await bridge.downloadAndLaunchInstaller(info.downloadUrl, info.assetName);
-    setUpdateProgress({ percent: 100, text: '安装包已就绪，请按提示完成安装' });
-    showToast(`安装包已保存：${result.split('\n')[0].split(/[\\/]/).pop()}`);
-  } catch (err) {
-    setUpdateProgress({ percent: 0, text: '下载失败' });
-    showToast(`下载失败：${err}`);
-  } finally {
-    unlisten();
-    updBusy = false;
-    setUpdateDialogLocked(false);
-  }
-}
-
 // ---------- 设置中心 ----------
 type SettingsTab = 'appearance' | 'writing' | 'about';
 
@@ -3300,128 +3100,6 @@ async function refreshThemesAndToast(): Promise<void> {
   showToast(customThemes.length ? `已加载 ${customThemes.length} 个自定义主题` : '暂无自定义主题');
 }
 
-// ---------- 使用说明 / 快捷键速查弹窗 ----------
-interface HelpCard {
-  icon: IconName;
-  name: string;
-  desc: string;
-  kbd?: string;
-  /** 一键直达动作 */
-  try?: () => void;
-  tryLabel?: string;
-}
-
-const HELP_GROUPS: Record<'write' | 'focus' | 'publish' | 'efficiency', HelpCard[]> = {
-  write: [
-    { icon: 'edit', name: '真·所见即所得', desc: '直接在页面上打字就是最终排版效果，大文档秒开、输入零卡顿，不用切来切去预览。' },
-    { icon: 'plus', name: '斜杠插入块', desc: '在任意空行敲 / 弹出菜单，可插入标题、表格、代码块、公式、提示框等丰富内容。', kbd: '/' },
-    { icon: 'bold', name: '选中文字快捷浮条', desc: '选中一段文字会浮出小工具条，一键加粗、斜体、删除线、行内代码、插链接或生成金句卡片。' },
-    { icon: 'table', name: '表格悬浮操作条', desc: '鼠标点进表格任意单元格，上方浮现操作条，可增删行列、删表格，编辑就像表格软件一样顺手。' },
-    { icon: 'image', name: '图片粘贴与缩放', desc: '直接 Ctrl+V 粘贴截图会自动压缩存本地；点中图片拖动右下角手柄即可缩放宽度。' },
-    { icon: 'code', name: '源码视图', desc: '在所见即所得和纯 Markdown 源码之间切换，改完切回来立刻渲染。', kbd: 'Ctrl+/', try: () => { $<HTMLDialogElement>('help-dialog').close(); toggleSourceMode(); }, tryLabel: '试一下' },
-    { icon: 'split', name: '左右分屏对照', desc: '一边写正文一边对照实时源码或纯净阅读视图，长文校对很顺手。', kbd: 'Ctrl+\\', try: () => { $<HTMLDialogElement>('help-dialog').close(); toggleSplitPane(true); }, tryLabel: '试一下' },
-    { icon: 'search', name: '页内查找替换', desc: '在当前文档里查找关键词，逐个或全部替换为新词。', kbd: 'Ctrl+F', try: () => { $<HTMLDialogElement>('help-dialog').close(); openFindBar(); }, tryLabel: '试一下' },
-  ],
-  focus: [
-    { icon: 'focus', name: '专注模式', desc: '只高亮你正在写的那一段，其余内容柔化淡出，连续打字时顶底栏自动调暗，减少干扰。', try: () => { $<HTMLDialogElement>('help-dialog').close(); setFocusMode(!focusMode); }, tryLabel: '试一下' },
-    { icon: 'typewriter', name: '打字机模式', desc: '打字时光标所在行始终保持在屏幕中央并轻度高亮，写长文不用低头盯着屏幕最底边。', try: () => { $<HTMLDialogElement>('help-dialog').close(); setTypewriterMode(!typewriterMode); }, tryLabel: '试一下' },
-    { icon: 'typography', name: '自由缩放字号', desc: '按住 Ctrl 滚动鼠标滚轮，或按 Ctrl++ / Ctrl+- 实时调节阅读字号，Ctrl+0 一键恢复默认。', kbd: 'Ctrl+滚轮', try: () => { $<HTMLDialogElement>('help-dialog').close(); stepEditorFontSize(1); }, tryLabel: '放大试试' },
-    { icon: 'check', name: '中文排版管家', desc: '一键自动修正中英文空格与标点（如「中文English」→「中文 English」），支持 Ctrl+Z 整批撤回。', kbd: 'Ctrl+Shift+T', try: () => { $<HTMLDialogElement>('help-dialog').close(); runCnTypography(); }, tryLabel: '试一下' },
-    { icon: 'sidebar', name: '侧栏 / 大纲', desc: '左侧文件树浏览与管理本地笔记，大纲页按标题快速跳转到文档任意位置。', kbd: 'Ctrl+B', try: () => { $<HTMLDialogElement>('help-dialog').close(); toggleSidebar(); }, tryLabel: '打开' },
-    { icon: 'layout', name: '侧栏拖拽与版面排版', desc: '拖动侧栏右缘调宽，双击手柄复位；底部状态栏「版面排版」浮层可随时调节版心宽度、字号与三档行距。', try: () => { $<HTMLDialogElement>('help-dialog').close(); toggleEditorFullWidth(); }, tryLabel: '试全宽' },
-  ],
-  publish: [
-    { icon: 'publish', name: '一稿多发', desc: '同一篇文章一键复制成公众号（内联样式+外链脚注）、知乎、掘金的格式，到目标平台直接粘贴。', kbd: 'Ctrl+Shift+C', try: () => { $<HTMLDialogElement>('help-dialog').close(); openPublishDialog('wechat'); }, tryLabel: '打开' },
-    { icon: 'card', name: '金句分享卡片', desc: '选中一段金句一键生成 2× 高清分享图，6 套精品皮肤风格适配小红书 / 朋友圈。', try: () => { $<HTMLDialogElement>('help-dialog').close(); openPublishDialog('card'); }, tryLabel: '打开' },
-    { icon: 'file', name: '免依赖导出', desc: '不用装 Pandoc / WPS / Word，直接导出 Word (.docx)、无页眉页脚 A4 PDF (.pdf)、单文件 HTML。', try: () => { $<HTMLDialogElement>('help-dialog').close(); openPublishDialog('export'); }, tryLabel: '打开' },
-    { icon: 'copy', name: '专业复制', desc: '代码块右上角一键复制纯代码；选中任意文字按 Ctrl+Alt+C 复制为精确 Markdown。', kbd: 'Ctrl+Alt+C' },
-  ],
-  efficiency: [
-    { icon: 'settings', name: '设置中心', desc: '一个地方管理皮肤、跟随系统深浅色、字号行距、自定义 CSS 主题与更新偏好，随时按 Ctrl+, 打开。', kbd: 'Ctrl+,', try: () => { $<HTMLDialogElement>('help-dialog').close(); void openSettingsDialog(); }, tryLabel: '打开' },
-    { icon: 'code', name: '自定义 CSS 主题', desc: '把 .css 放进本机 themes 目录，或直接在设置中心插入代码片段微调外观；写坏了可用命令面板一键重置。', try: () => { $<HTMLDialogElement>('help-dialog').close(); void openSettingsDialog('appearance'); }, tryLabel: '去设置' },
-    { icon: 'refresh', name: 'CSS 急救重置', desc: '自定义 CSS 写坏导致界面不可用时，按 Windows Ctrl+Alt+Shift+0 或 macOS ⌘⌥⇧0，无需进设置即可清空外部主题与内联 CSS。', kbd: 'Ctrl+Alt+Shift+0' },
-    { icon: 'filePlus', name: '多标签页', desc: '顶部可以同时打开多篇文档，点标签切换，标签上的小圆点表示有未保存修改。', kbd: 'Ctrl+N', try: () => { $<HTMLDialogElement>('help-dialog').close(); createTab({ title: '未命名.md', content: '' }); }, tryLabel: '新建' },
-    { icon: 'search', name: '全文件夹毫秒搜索', desc: 'Rust 原生遍历整个笔记目录，输入关键词秒出命中位置，点结果直接跳转。', kbd: 'Ctrl+Shift+F', try: () => { $<HTMLDialogElement>('help-dialog').close(); toggleSidebar(true); switchSidebarPane('search'); }, tryLabel: '试一下' },
-    { icon: 'command', name: '万能命令面板', desc: '所有功能都在这一个框里：输入命令名、文件名或皮肤名（支持实时预览），回车即可执行。', kbd: 'Ctrl+K', try: () => { $<HTMLDialogElement>('help-dialog').close(); openCmdPalette(); }, tryLabel: '打开' },
-    { icon: 'history', name: '版本时光机', desc: '每次保存自动留档，随时红绿 Diff 对比并一键恢复，恢复后还能 Ctrl+Z 撤回。', try: () => { $<HTMLDialogElement>('help-dialog').close(); void openHistoryDialog(); }, tryLabel: '打开' },
-    { icon: 'palette', name: '6 套精品皮肤切换', desc: '青瓷 / 笺纸 / 刊物 / 深靛 / 玄石 / 松烟，支持右下角调色盘悬停预览、一键明暗切换与跟随系统深浅色。', kbd: 'Ctrl+Shift+D', try: () => { $<HTMLDialogElement>('help-dialog').close(); openCmdPalette('皮肤'); }, tryLabel: '切皮肤' },
-    { icon: 'external', name: '在线更新 + 手动兜底', desc: '点击底部版本号或按 Ctrl+K 搜「检查更新」随时核验；自动更新失效时无缝切换至手动下载安装。', try: () => { $<HTMLDialogElement>('help-dialog').close(); void openUpdateDialog(true); }, tryLabel: '检查更新' },
-  ],
-};
-
-let helpActiveGroup: 'write' | 'focus' | 'publish' | 'efficiency' = 'write';
-
-function renderHelpCards(): void {
-  const filter = $<HTMLInputElement>('help-filter').value.trim().toLowerCase();
-  let total = 0;
-  (Object.keys(HELP_GROUPS) as Array<keyof typeof HELP_GROUPS>).forEach((key) => {
-    const pane = $(`help-pane-${key}`);
-    pane.innerHTML = '';
-    const grid = document.createElement('div');
-    grid.className = 'help-grid';
-    const cards = HELP_GROUPS[key].filter((c) =>
-      !filter || `${c.name} ${c.desc} ${c.kbd || ''}`.toLowerCase().includes(filter)
-    );
-    for (const card of cards) {
-      total += 1;
-      const el = document.createElement('div');
-      el.className = 'help-card';
-      const top = document.createElement('div');
-      top.className = 'help-card-top';
-      const iconEl = document.createElement('span');
-      iconEl.className = 'help-card-icon';
-      iconEl.innerHTML = iconSvg(card.icon, 15);
-      const nameEl = document.createElement('span');
-      nameEl.className = 'help-card-name';
-      nameEl.textContent = card.name;
-      top.append(iconEl, nameEl);
-      const desc = document.createElement('p');
-      desc.className = 'help-card-desc';
-      desc.textContent = card.desc;
-      const bottom = document.createElement('div');
-      bottom.className = 'help-card-bottom';
-      if (card.kbd) {
-        const kbd = document.createElement('kbd');
-        kbd.textContent = card.kbd;
-        bottom.appendChild(kbd);
-      }
-      if (card.try) {
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = 'help-try';
-        btn.textContent = card.tryLabel || '试一下';
-        btn.addEventListener('click', card.try!);
-        bottom.appendChild(btn);
-      }
-      el.append(top, desc, bottom);
-      grid.appendChild(el);
-    }
-    pane.appendChild(grid);
-    pane.classList.toggle('hidden', filter ? cards.length === 0 : key !== helpActiveGroup);
-  });
-  $('help-empty').classList.toggle('hidden', total > 0);
-}
-
-function openHelpDialog(): void {
-  const dlg = $<HTMLDialogElement>('help-dialog');
-  $<HTMLInputElement>('help-filter').value = '';
-  helpActiveGroup = 'write';
-  switchHelpTab('write');
-  renderHelpCards();
-  dlg.showModal();
-  $<HTMLInputElement>('help-filter').focus();
-}
-
-function switchHelpTab(name: 'write' | 'focus' | 'publish' | 'efficiency'): void {
-  helpActiveGroup = name;
-  document.querySelectorAll('.htab').forEach((btn) => {
-    const active = (btn as HTMLElement).dataset.help === name;
-    btn.classList.toggle('active', active);
-    btn.setAttribute('aria-selected', String(active));
-  });
-  renderHelpCards();
-}
-
 // ---------- 其他高频动作 ----------
 function runCnTypography(): void {
   if (sourceMode) {
@@ -3463,6 +3141,11 @@ function bindEvents(): void {
   bindWidthResizers();
   bindWidthPopover();
   bindSkinControls();
+  bindPublishDialogEvents();
+  bindHistoryDialogEvents();
+  bindUpdateDialogEvents();
+  bindHelpDialogEvents();
+  bindExternalChangeBanner();
 
   // 对话框关闭按钮与 closedby 低版本兼容兜底
   document.querySelectorAll<HTMLElement>('[data-close-dialog]').forEach((btn) => {
@@ -3668,21 +3351,6 @@ function bindEvents(): void {
     void bridge.openExternal('https://github.com/betterblueblue/blue-editor/issues');
   });
 
-  // 使用说明弹窗：关键词过滤 + 分类标签
-  $<HTMLInputElement>('help-filter').addEventListener('input', renderHelpCards);
-  document.querySelectorAll<HTMLElement>('.htab').forEach((btn) => {
-    btn.addEventListener('click', () => switchHelpTab(btn.dataset.help as 'write' | 'focus' | 'publish' | 'efficiency'));
-  });
-
-  // 更新弹窗：自动检查开关持久化
-  $<HTMLInputElement>('upd-auto-check').addEventListener('change', (e) => {
-    const on = (e.target as HTMLInputElement).checked;
-    settings.autoCheckUpdate = on;
-    const box = document.getElementById('set-auto-update') as HTMLInputElement | null;
-    if (box) box.checked = on;
-    void bridge.settingsSet({ autoCheckUpdate: on });
-  });
-
   $('btn-open-file').addEventListener('click', () => void pickAndOpenFile());
   $('btn-open-folder').addEventListener('click', () => void pickAndOpenFolder());
   $('btn-new-file').addEventListener('click', async () => {
@@ -3881,98 +3549,6 @@ function bindEvents(): void {
       e.preventDefault();
       cmdDlg.close();
     }
-  });
-
-  // 一稿多发事件
-  document.querySelectorAll<HTMLElement>('.ptab').forEach((btn) => {
-    btn.addEventListener('click', () => switchPublishTab(btn.dataset.pub as 'wechat' | 'card' | 'export'));
-  });
-  document.querySelectorAll<HTMLElement>('[data-pub-width]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const mode = btn.dataset.pubWidth === 'mobile' ? 'mobile' : 'desktop';
-      document.querySelectorAll<HTMLElement>('[data-pub-width]').forEach((b) => {
-        b.classList.toggle('active', b === btn);
-      });
-      $('pub-preview').classList.toggle('is-mobile', mode === 'mobile');
-    });
-  });
-  $<HTMLSelectElement>('pub-platform').addEventListener('change', refreshPublishPreview);
-  $<HTMLSelectElement>('pub-theme').addEventListener('change', refreshPublishPreview);
-  $('btn-pub-copy').addEventListener('click', async () => {
-    const platform = $<HTMLSelectElement>('pub-platform').value as PublishPlatform;
-    const themeKey = $<HTMLSelectElement>('pub-theme').value as PublishThemeKey;
-    const res = buildPlatformHtml(getCurrentMarkdown(), platform, themeKey);
-    const ok = await copyRichHtml(res.html, res.plain);
-    if (!ok) {
-      showToast('复制失败，请重试');
-      return;
-    }
-    const extra = res.refCount ? `（含 ${res.refCount} 个文末外链脚注）` : '';
-    showToast(`已复制，可直接到目标平台粘贴${extra}`);
-  });
-
-  // 金句卡片实时绘制与导出
-  ['card-text', 'card-author', 'card-skin'].forEach((id) => {
-    $(id).addEventListener('input', refreshCardCanvas);
-    $(id).addEventListener('change', refreshCardCanvas);
-  });
-  $('btn-card-copy').addEventListener('click', async () => {
-    const canvas = $<HTMLCanvasElement>('card-canvas');
-    const blob = await new Promise<Blob | null>((res) => canvas.toBlob(res, 'image/png'));
-    if (!blob) return;
-    try {
-      await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
-      showToast('高清金句卡片已复制到剪贴板！');
-    } catch {
-      showToast('当前环境不支持剪贴板写图，请点「保存 PNG」');
-    }
-  });
-  $('btn-card-save').addEventListener('click', async () => {
-    const canvas = $<HTMLCanvasElement>('card-canvas');
-    const blob = await new Promise<Blob | null>((res) => canvas.toBlob(res, 'image/png'));
-    if (!blob) return;
-    const defName = `${getActiveTab().title.replace(/\.[^.]+$/, '')}-金句卡片.png`;
-    const picked = await bridge.pickSaveFile(defName, 'PNG 图片', ['png']);
-    if (!picked && '__TAURI_INTERNALS__' in window) return;
-    await bridge.writeBinaryFile(picked || defName, new Uint8Array(await blob.arrayBuffer()));
-    showToast('高清金句卡片 PNG 已保存');
-  });
-
-  $('btn-export-docx').addEventListener('click', () => void handleExportDocx());
-  $('btn-export-html').addEventListener('click', () => void handleExportHtml());
-  $('btn-export-pdf').addEventListener('click', () => void handleExportPdf());
-
-  // 版本时光机操作
-  $('btn-hist-restore').addEventListener('click', async () => {
-    const tab = getActiveTab();
-    if (!tab?.path || histSelectedTs === null) return;
-    try {
-      await bridge.historySnap(tab.path, getCurrentMarkdown());
-      const content = await bridge.historyRead(tab.path, histSelectedTs);
-      blueEd.setMarkdown(content);
-      tab.content = content;
-      tab.dirty = true;
-      renderTabBar();
-      $<HTMLDialogElement>('history-dialog').close();
-      showToast('已恢复到所选历史版本');
-    } catch (err) {
-      showToast(`恢复失败: ${err}`);
-    }
-  });
-  $('btn-hist-clear').addEventListener('click', async () => {
-    const tab = getActiveTab();
-    if (!tab?.path) return;
-    const choice = await showConfirmDialog({
-      title: '清空版本历史',
-      message: `确定清空「${tab.title}」的全部历史快照吗？清空后无法恢复。`,
-      primaryText: '确认清空',
-      cancelText: '取消',
-      danger: true,
-    });
-    if (choice !== 'primary') return;
-    await bridge.historyClear(tab.path);
-    $<HTMLDialogElement>('history-dialog').close();
-    showToast('已清空版本历史');
   });
 
   // AI 副驾操作
@@ -4196,6 +3772,8 @@ async function bootstrap(): Promise<void> {
       await openFileByPath(p);
     }
   });
+
+  await bridge.onExternalFileChanged((ev) => void handleExternalFileChange(ev));
 
   const startupFiles = await bridge.getStartupFiles();
   if (startupFiles.length) {

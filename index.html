@@ -99,6 +99,16 @@
 
       <!-- 中央编辑区 + 可选分屏 -->
       <main id="editor-stage">
+        <!-- 外部文件变更：非打扰横幅，不遮挡正文与顶栏 -->
+        <div id="external-change-banner" class="hidden" role="status" aria-live="polite">
+          <span id="external-change-text"></span>
+          <span class="ecb-actions">
+            <button id="ext-btn-primary" type="button" class="mini-btn">加载磁盘版本</button>
+            <button id="ext-btn-diff" type="button" class="mini-btn">对比差异</button>
+            <button id="ext-btn-ignore" type="button" class="mini-btn">忽略</button>
+          </span>
+        </div>
+
         <!-- 非模态页内查找替换条 -->
         <div id="findbar" class="hidden" role="region" aria-label="页内查找与替换">
           <input id="find-input" type="search" placeholder="查找…" aria-label="查找关键词">
@@ -419,6 +429,24 @@
       <div class="modal-foot">
         <button id="btn-hist-clear" type="button" class="secondary-btn">清空历史</button>
         <button id="btn-hist-restore" type="button" class="primary-btn">恢复此版本（可 Ctrl+Z）</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- 原生 <dialog>：外部文件冲突的红绿对比 -->
+  <dialog id="conflict-dialog" closedby="any" aria-labelledby="conflict-title">
+    <div class="modal-box modal-lg">
+      <div class="modal-head">
+        <h1 id="conflict-title">外部变更对比</h1>
+        <button type="button" class="icon-btn" data-close-dialog="conflict-dialog" aria-label="关闭">
+          <svg class="ui-ico" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <p class="muted-tip conflict-legend">红色为磁盘最新版本，绿色为你当前未保存的内容</p>
+      <div id="conflict-diff" class="hist-diff conflict-diff"></div>
+      <div class="modal-foot">
+        <button type="button" class="secondary-btn" data-close-dialog="conflict-dialog">保留当前</button>
+        <button id="conflict-btn-load" type="button" class="primary-btn">加载磁盘版本</button>
       </div>
     </div>
   </dialog>

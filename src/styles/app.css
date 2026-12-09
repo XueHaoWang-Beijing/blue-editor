@@ -864,6 +864,60 @@ html.platform-windows.is-tauri .win-controls {
   background: var(--ui-bg);
 }
 
+/* 外部文件变更横幅：单行紧凑，跟随六套皮肤的 --ui-* 变量 */
+#external-change-banner {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 14px;
+  background: var(--ui-accent-soft);
+  border-bottom: 1px solid var(--ui-border2);
+  color: var(--ui-text);
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+#external-change-banner[data-kind="removed"] {
+  background: color-mix(in srgb, var(--ui-warn) 12%, transparent);
+}
+
+#external-change-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ecb-actions {
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+#ext-btn-primary {
+  color: var(--ui-accent);
+  border-color: color-mix(in srgb, var(--ui-accent) 35%, var(--ui-border));
+}
+
+#editor-stage:has(#external-change-banner:not(.hidden)) #findbar {
+  top: 44px;
+}
+
+.conflict-legend {
+  padding: 8px 16px 0;
+}
+
+.conflict-diff {
+  min-height: 160px;
+  max-height: 50vh;
+  margin: 8px 16px;
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-bg);
+}
+
 #panes {
   flex: 1;
   min-height: 0;
@@ -4028,7 +4082,7 @@ div:has(> label > #set-light-skin) label {
   :root {
     --editor-font-size: 15.5px !important;
   }
-  #topbar, #sidebar, #sidebar-resizer, #statusbar, #findbar, #split-pane, .floating-menu, .floating-bar, .width-popover, .skin-popover, .code-block-head, .raw-html-edit-btn, .raw-html-editor, .toast {
+  #topbar, #sidebar, #sidebar-resizer, #statusbar, #findbar, #split-pane, #external-change-banner, .floating-menu, .floating-bar, .width-popover, .skin-popover, .code-block-head, .raw-html-edit-btn, .raw-html-editor, .toast {
     display: none !important;
   }
   html, body, #shell, #workspace, #editor-stage, #panes, #primary-pane, #wysiwyg-scroll {
